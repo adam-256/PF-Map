@@ -55,7 +55,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
         val trip = tripIn.normalized()
         if (trip.stops.size < 2) return emptyPlan(trip, "Add a start and an end to plan a trip.")
         val hard = Session(trip, soft = false)
-        val result = hard.run() ?: Session(trip, soft = true).run()
+        val result = hard.run() ?: Session(trip, soft = true).also { it.hardFailure = hard.failure }.run()
         return result ?: emptyPlan(trip, "No drive-in camps with a Planet Fitness nearby were found along this route.")
     }
 
@@ -198,6 +198,9 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
 
     private inner class Session(val trip: Trip, val soft: Boolean) {
         val tInit = System.nanoTime()
+        /** Why this pass found no plan (for the user), and why the strict pass failed (soft pass only). */
+        var failure: String = ""
+        var hardFailure: String = ""
         val rules = trip.rules
         val stops = trip.stops
         val pad = 1.0 + rules.padPercent / 100.0
@@ -456,7 +459,10 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                 if (legs[i].mode == LegMode.FIXED) { days[i] = legs[i].days; continue }
                 val f = fastest(i)
                 if (f < 0) {
-                    if (!soft) return null
+                    if (!soft) {
+                        failure = "the leg to ${stops[i + 1].name} has a stretch with no camp within ${Planner.fmtMin(cap.toInt())} of the next"
+                        return null
+                    }
                     val crow = Geo.miles(stops[i].pos, stops[i + 1].pos)
                     minDays[i] = ceil(est(crow, 0) * 1.15 / cap).toInt().coerceAtLeast(1) + 1
                 } else minDays[i] = f
@@ -519,7 +525,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
         }
 
         fun run(): Plan? {
-            if (n == 0) { lastTimings = "soft=$soft: no candidates"; return null }
+            if (n == 0) { failure = "no camps with a club nearby along the route"; lastTimings = "soft=$soft: no candidates"; return null }
             val t0 = System.nanoTime()
             buildNeighbours()
             val t1 = System.nanoTime()
@@ -640,7 +646,15 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                         }
                     }
                 }
-                if (next.all { it == INF }) { lastTimings = "soft=$soft cands=$n: stuck on day ${spec.day} (${spec.kind})"; return null }
+                if (next.all { it == INF }) {
+                    failure = when {
+                        spec.region >= 0 -> "no camps within ${stops[spec.region].radiusMin} min of ${stops[spec.region].name} that fit day ${spec.day}"
+                        spec.pinCamp >= 0 -> "the camp pinned on night ${spec.day} can't be reached within the limit"
+                        else -> "no camp is within reach on day ${spec.day} (a gap between camps near ${nearestStopName(spec)})"
+                    }
+                    lastTimings = "soft=$soft cands=$n: stuck on day ${spec.day} (${spec.kind})"
+                    return null
+                }
                 par[di] = p
                 gymAt[di] = gAt
                 cur = next
@@ -661,6 +675,8 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                 "dp=${(t2 - t1) / 1_000_000}ms pairs=${nbB!!.sumOf { it.size }}"
             return assemble(specs, legDays, nightCamp, morningGym, startPos)
         }
+
+        fun nearestStopName(spec: Spec): String = stops.getOrNull(spec.leg + 1)?.name ?: stops.last().name
 
         fun bestPrev(cur: DoubleArray, a: Int): Pair<Double, Int> {
             var best = INF
@@ -693,7 +709,10 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                 )
             }
             val extra = ArrayList<Problem>(notes)
-            if (soft) extra += Problem(0, Severity.WARN, "Some limits had to be stretched to find any plan.")
+            if (soft) {
+                val why = hardFailure.ifBlank { "the camps along this route are too far apart" }
+                extra += Problem(0, Severity.WARN, "Some limits had to be stretched: $why. The days below that break a rule are marked.")
+            }
             if (soft && rules.verifiedOnly) {
                 extra += Problem(0, Severity.INFO, "Including free primitive sites gives the planner more options.",
                     Fix(FixKind.ALLOW_PRIMITIVE, "Include primitive sites"))
@@ -758,9 +777,13 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                 stayedPut = dr.camp != null && dr.camp.id == prevCamp, campPinned = dr.campPinned, gymPinned = dr.gymPinned,
             )
             if (dMin > cap) {
-                problems += Problem(dr.day, Severity.ERROR,
-                    "Day ${dr.day} drives ${fmtMin(dMin)}, over the ${fmtMin(cap)} limit.",
-                    Fix(FixKind.ADD_DAY_TO_LEG, "Add a day to “${dr.label}”", leg = dr.leg))
+                // A fastest/fixed leg just needs another day; on a leg that already has spare days the
+                // cause is a gap between camps, which only a longer drive (or a different route) bridges.
+                val legMode = trip.legs.getOrNull(dr.leg)?.mode
+                val allow = (ceil(dMin / 15.0) * 15).toInt()
+                val fix = if (legMode == LegMode.FILL) Fix(FixKind.RAISE_DRIVE_LIMIT, "Allow ${fmtMin(allow)} a day", value = allow)
+                else Fix(FixKind.ADD_DAY_TO_LEG, "Add a day to “${dr.label}”", leg = dr.leg)
+                problems += Problem(dr.day, Severity.ERROR, "Day ${dr.day} drives ${fmtMin(dMin)}, over the ${fmtMin(cap)} limit.", fix)
             }
             val toGym = (legs.firstOrNull()?.minutes ?: 0.0) * pad
             if (di > 0 && toGym > gymCap + 0.5) {

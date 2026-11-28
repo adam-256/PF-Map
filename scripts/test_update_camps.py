@@ -42,7 +42,7 @@ class ClassifyOsmTest(unittest.TestCase):
         import tempfile
         lines = [
             '\x1e{"type":"Feature","geometry":{"type":"Point","coordinates":[-106.4,35.2]},"properties":{"@type":"node","@id":7,"tourism":"camp_site","name":"Dispersed"}}',
-            '\x1e{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-79,41],[-79.002,41],[-79.002,41.002],[-79,41]]]},"properties":{"@type":"way","@id":8,"tourism":"camp_site","fee":"no"}}',
+            '\x1e{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-79,41],[-79.002,41],[-79.002,41.002],[-79,41]]]},"properties":{"@type":"way","@id":8,"tourism":"camp_site","fee":"no","operator":"US Forest Service"}}',
         ]
         with tempfile.NamedTemporaryFile("w", suffix=".geojsonseq", delete=False) as fh:
             fh.write("\n".join(lines))
@@ -114,6 +114,15 @@ class LandAndRoadTest(unittest.TestCase):
         self.assertEqual(by_id["osm-n2"]["land"], "Allegheny National Forest")
         self.assertNotIn("osm-n3", by_id)  # unnamed and not on public land
         self.assertIn("osm-n4", by_id)  # explicitly dispersed, kept anywhere
+
+    def test_store_lots_and_private_dropped(self):
+        pt = lambda i, lng, lat, tags: ('\x1e{"type":"Feature","geometry":{"type":"Point","coordinates":[%s,%s]},'
+                                        '"properties":{"@type":"node","@id":%d,"tourism":"camp_site"%s}}' % (lng, lat, i, tags))
+        lines = [pt(1, -99.0, 40.7, ',"name":"Cabelas Overnight","fee":"no"'),
+                 pt(2, -81.2, 40.9, ',"name":"Cutty\'s Sunset","fee":"no"'),
+                 pt(3, -104.2, 32.5, ',"name":"Avalon Reservoir","fee":"no","operator":"Bureau of Reclamation"')]
+        camps = u.from_osm_files([self._write(lines)])
+        self.assertEqual([c["id"] for c in camps], ["osm-n3"])
 
     def test_campground_sites_dropped(self):
         forest = ('\x1e{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-80,41],[-79,41],[-79,42],[-80,42],[-80,41]]]},'

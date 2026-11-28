@@ -70,7 +70,7 @@ LAT_RANGE = (24.0, 49.6)
 LNG_RANGE = (-125.0, -66.5)
 MIN_CAMPS = 1000
 # Bump when the filters change on purpose: the shrink guard only compares runs of the same pipeline.
-PIPELINE = 3
+PIPELINE = 5
 
 # ---------------------------------------------------------------------------- helpers
 
@@ -331,7 +331,10 @@ def from_usfs_mvum() -> list[dict]:
 NOT_DRIVE_IN = re.compile(r"\b(hike[- ]?in|walk[- ]?in|boat[- ]?in|paddle[- ]?in|canoe|kayak|backpack|backcountry|"
                           r"lean[- ]?to|shelter|hut|tent pad only|water access)\b", re.I)
 DISPERSED = re.compile(r"\b(dispers\w*|informal|undeveloped|primitive camp\w*|primitive site|boondock\w*|roadside camp\w*)\b", re.I)
+NOT_CAMPING = re.compile(r"(cabela|walmart|wal-mart|cracker barrel|bass pro|casino|truck stop|travel (center|plaza)|"
+                         r"rest area|overnight parking|parking lot|harvest hosts|boondockers welcome|resort|\bkoa\b|rv park)", re.I)
 PUBLIC_LAND = re.compile(r"(forest service|usfs|national forest|bureau of land management|\bblm\b|state forest|"
+                         r"bureau of reclamation|army corps|"
                          r"wildlife management|\bwma\b|dcnr|\bdec\b|department of (natural resources|conservation)|"
                          r"national grassland|corps of engineers|state land|game commission|national recreation area)", re.I)
 
@@ -415,7 +418,8 @@ def parse_overpass(data: dict) -> list[dict]:
 # parks are deliberately absent: camping there means a paid campground or a backcountry permit.
 PUBLIC_AREA = re.compile(r"(national forest|national grassland|state forest|bureau of land management|\bblm\b|"
                          r"wildlife management area|game lands?\b|wildlife area|conservation area|state wildlife|"
-                         r"national recreation area|public hunting|forest service|wildlife refuge|state game)", re.I)
+                         r"national recreation area|public hunting|forest service|state game|state fishing lake|"
+                         r"fishing lake and wildlife|corps of engineers|bureau of reclamation)", re.I)
 
 
 def _rings_of(geom: dict) -> list[list[list[list[float]]]]:
@@ -536,6 +540,12 @@ def from_osm_files(paths: list[str]) -> list[dict]:
         land = index.find(c["lat"], c["lng"]) if len(index) else None
         if land:
             c["land"] = land[:80]
+        if c["tier"] >= 2 and NOT_CAMPING.search(c["name"] + " " + c["area"]):
+            in_campground += 1  # a store lot, resort or RV park, not dispersed camping
+            continue
+        if c["tier"] == 3 and not land and not PUBLIC_LAND.search(c["name"] + " " + c["area"]):
+            off_land += 1  # free primitive sites count only on public land or run by a public agency
+            continue
         if c["tier"] == 3 and c["name"].startswith("Unnamed"):
             # An unnamed spot only counts as dispersed camping on public land, and not when it's
             # really one site of a developed campground (many sites mapped together, or a named one).
