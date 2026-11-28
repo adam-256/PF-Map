@@ -1,7 +1,7 @@
 {
-  "version": "54037e87a15b9397",
-  "generated": "2026-11-28T16:47:16Z",
-  "source": "USFS dispersed camping areas: 302; OpenStreetMap (ODbL): 3912; road-checked 4214, dropped 891 not drive-in",
-  "count": 2998,
-  "pipeline": 3
+  "version": "336351d56aa7c987",
+  "generated": "2026-11-28T16:55:49Z",
+  "source": "USFS dispersed camping areas: 302; OpenStreetMap (ODbL): 3633; road-checked 3935, dropped 829 not drive-in",
+  "count": 2798,
+  "pipeline": 5
 }
