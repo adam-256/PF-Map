@@ -528,19 +528,55 @@ def from_osm_files(paths: list[str]) -> list[dict]:
         lands += ls
     camps = parse_overpass({"elements": list(elements.values())})
     index = LandIndex(lands)
-    kept, dropped = [], 0
+    developed = developed_grid(elements.values())
+    kept, off_land, in_campground = [], 0, 0
     for c in camps:
         land = index.find(c["lat"], c["lng"]) if len(index) else None
         if land:
             c["land"] = land[:80]
-        # An unnamed spot only counts as dispersed camping when it sits on public land.
-        if c["tier"] == 3 and c["name"].startswith("Unnamed") and len(index) and not land:
-            dropped += 1
-            continue
+        if c["tier"] == 3 and c["name"].startswith("Unnamed"):
+            # An unnamed spot only counts as dispersed camping on public land, and not when it's
+            # really one site of a developed campground (many sites mapped together, or a named one).
+            if len(index) and not land:
+                off_land += 1
+                continue
+            if in_developed(c, developed):
+                in_campground += 1
+                continue
         kept.append(c)
     print(f"OpenStreetMap: {len(kept)} drive-in dispersed/free primitive of {len(elements)} "
-          f"({dropped} unnamed sites off public land dropped)", file=sys.stderr)
+          f"({off_land} unnamed sites off public land and {in_campground} inside campgrounds dropped)", file=sys.stderr)
     return kept
+
+
+def developed_grid(elements) -> dict[tuple[int, int], list[tuple[float, float, bool]]]:
+    """Every mapped camp feature as (lat, lng, is_campground) in ~1 km cells."""
+    grid: dict[tuple[int, int], list[tuple[float, float, bool]]] = {}
+    for e in elements:
+        tags = e.get("tags") or {}
+        name = clean(tags.get("name")).lower()
+        fee = clean(tags.get("fee")).lower()
+        named_ground = bool(name) and not DISPERSED.search(name) and (
+            "campground" in name or "rv" in name.split() or "koa" in name or "park" in name or fee.startswith("yes"))
+        grid.setdefault((int(math.floor(e["lat"] * 100)), int(math.floor(e["lon"] * 100))), []).append(
+            (e["lat"], e["lon"], named_ground))
+    return grid
+
+
+def in_developed(c: dict, grid) -> bool:
+    cy, cx = int(math.floor(c["lat"] * 100)), int(math.floor(c["lng"] * 100))
+    neighbours = 0
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            for lat, lng, ground in grid.get((cy + dy, cx + dx), []):
+                d = dist_m(c["lat"], c["lng"], lat, lng)
+                if d < 1:
+                    continue  # itself
+                if ground and d < 400:
+                    return True
+                if d < 200:
+                    neighbours += 1
+    return neighbours >= 2
 
 
 OSRM = "https://router.project-osrm.org"

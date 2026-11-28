@@ -115,6 +115,18 @@ class LandAndRoadTest(unittest.TestCase):
         self.assertNotIn("osm-n3", by_id)  # unnamed and not on public land
         self.assertIn("osm-n4", by_id)  # explicitly dispersed, kept anywhere
 
+    def test_campground_sites_dropped(self):
+        forest = ('\x1e{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-80,41],[-79,41],[-79,42],[-80,42],[-80,41]]]},'
+                  '"properties":{"@type":"relation","@id":1,"boundary":"protected_area","name":"Allegheny National Forest"}}')
+        site = lambda i, lng, lat, extra="": ('\x1e{"type":"Feature","geometry":{"type":"Point","coordinates":[%s,%s]},'
+                                             '"properties":{"@type":"node","@id":%d,"tourism":"camp_site"%s}}' % (lng, lat, i, extra))
+        lines = [forest,
+                 site(10, -79.5, 41.5), site(11, -79.5005, 41.5), site(12, -79.501, 41.5),  # three sites together
+                 site(20, -79.3, 41.3),  # alone
+                 site(30, -79.1, 41.1), site(31, -79.1, 41.102, ',"name":"Pine Campground","fee":"yes"')]
+        camps = u.from_osm_files([self._write(lines)])
+        self.assertEqual([c["id"] for c in camps if c["name"].startswith("Unnamed")], ["osm-n20"])
+
     def test_road_check(self):
         camps = [u.make_camp(f"c{i}", "x", 40 + i * 0.01, -80, tier, "osm") for i, tier in enumerate((3, 3, 1))]
         orig = u.fetch
