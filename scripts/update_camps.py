@@ -1,0 +1,490 @@
+#!/usr/bin/env python3
+"""Build data/camps.json: drive-in dispersed camping areas in the contiguous U.S.
+
+The trip planner needs one overnight spot per night that you can drive to and camp at for free
+outside a developed campground. Sources, all open and key-less:
+
+1. U.S. Forest Service recreation opportunities (public domain, EDW ArcGIS service): every rec
+   area with the "Dispersed Camping" activity. Tier 1 (official).
+2. U.S. Forest Service Motor Vehicle Use Map roads that allow dispersed camping alongside them,
+   sampled to one point per road. Tier 1 (official).
+3. OpenStreetMap (ODbL) via Overpass: tourism=camp_site / camp_pitch features that are
+   explicitly dispersed / informal (tier 2) or free and primitive (tier 3). Hike-in, boat-in,
+   backcountry, private, group-only and paid sites are dropped.
+
+Output (stable, sorted, so diffs are meaningful):
+  data/camps.json       {version, generated, source, count, camps:[...]}
+  data/camps-meta.json  {version, generated, source, count}
+
+Each camp: {id, name, lat, lng, tier, src, area, url, season, note}. Standard library only.
+`--probe` prints the schema of every remote layer instead (used to keep field names honest).
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+UA = "pf-map-data-updater/1.0 (+https://github.com/adam-256/pf-map)"
+
+FS_REC = "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_RecreationOpportunities_01/MapServer"
+FS_MVUM = "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_MVUM_01/MapServer"
+BLM_REC = "https://gis.blm.gov/arcgis/rest/services/recreation"
+
+OVERPASS_MIRRORS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+]
+OVERPASS_QUERY = """[out:json][timeout:900][maxsize:1073741824];
+area["ISO3166-1"="US"][admin_level=2]->.us;
+(
+  nwr["tourism"="camp_site"](area.us);
+  nwr["tourism"="camp_pitch"]["name"~"dispers|primitive|informal",i](area.us);
+  nwr["tourism"="camp_pitch"]["informal"="yes"](area.us);
+);
+out center tags;"""
+
+# Contiguous U.S. (the planner is a road-trip tool).
+LAT_RANGE = (24.0, 49.6)
+LNG_RANGE = (-125.0, -66.5)
+MIN_CAMPS = 2000
+
+# ---------------------------------------------------------------------------- helpers
+
+
+def fetch(url: str, data: bytes | None = None, timeout: int = 180, retries: int = 3) -> bytes:
+    last: Exception | None = None
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(url, data=data, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except Exception as e:  # noqa: BLE001
+            last = e
+            time.sleep(3 * (i + 1))
+    raise last  # type: ignore[misc]
+
+
+def fetch_json(url: str, params: dict | None = None, timeout: int = 180) -> dict:
+    if params:
+        url = f"{url}?{urllib.parse.urlencode(params)}"
+    return json.loads(fetch(url, timeout=timeout))
+
+
+def clean(s) -> str:
+    if s is None:
+        return ""
+    return re.sub(r"\s+", " ", str(s)).strip()
+
+
+def title(s: str) -> str:
+    """'FR 123 DISPERSED CAMPING' -> 'FR 123 Dispersed Camping' (keeps short all-caps tokens)."""
+    s = clean(s)
+    if s and s.upper() == s and any(c.isalpha() for c in s):
+        return " ".join(w if (len(w) <= 3 and any(ch.isdigit() for ch in w)) or w in ("FR", "FS", "NF", "BLM", "OHV", "CR", "SR", "US")
+                        else w.capitalize() for w in s.split(" "))
+    return s
+
+
+def in_bounds(lat: float, lng: float) -> bool:
+    return LAT_RANGE[0] <= lat <= LAT_RANGE[1] and LNG_RANGE[0] <= lng <= LNG_RANGE[1]
+
+
+def dist_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    k = 111_320.0
+    dx = (lng2 - lng1) * k * math.cos(math.radians((lat1 + lat2) / 2))
+    dy = (lat2 - lat1) * k
+    return math.hypot(dx, dy)
+
+
+def make_camp(cid: str, name: str, lat: float, lng: float, tier: int, src: str, area: str = "",
+              url: str = "", season: str = "", note: str = "") -> dict | None:
+    if not in_bounds(lat, lng):
+        return None
+    return {
+        "id": cid,
+        "name": clean(name)[:90] or "Dispersed camping",
+        "lat": round(lat, 5),
+        "lng": round(lng, 5),
+        "tier": tier,
+        "src": src,
+        "area": clean(area)[:80],
+        "url": clean(url),
+        "season": clean(season)[:40],
+        "note": clean(note)[:160],
+    }
+
+
+# ---------------------------------------------------------------------------- ArcGIS
+
+
+def arcgis_layers(service: str) -> list[dict]:
+    info = fetch_json(service, {"f": "json"})
+    return info.get("layers", [])
+
+
+def arcgis_fields(layer_url: str) -> tuple[list[str], dict]:
+    info = fetch_json(layer_url, {"f": "json"})
+    return [f["name"] for f in info.get("fields", [])], info
+
+
+def arcgis_query_all(layer_url: str, where: str, out_fields: str = "*", geometry: bool = True,
+                     batch: int = 500, extra: dict | None = None) -> list[dict]:
+    """All features matching `where`, fetched in object-id batches (works without pagination support)."""
+    ids = fetch_json(f"{layer_url}/query", {"where": where, "returnIdsOnly": "true", "f": "json"}).get("objectIds") or []
+    ids.sort()
+    feats: list[dict] = []
+    for i in range(0, len(ids), batch):
+        chunk = ids[i:i + batch]
+        params = {
+            "objectIds": ",".join(map(str, chunk)),
+            "outFields": out_fields,
+            "returnGeometry": "true" if geometry else "false",
+            "outSR": "4326",
+            "f": "json",
+            **(extra or {}),
+        }
+        body = urllib.parse.urlencode(params).encode()
+        data = json.loads(fetch(f"{layer_url}/query", data=body, timeout=240))
+        feats += data.get("features", [])
+    return feats
+
+
+def pick(attrs: dict, *names: str) -> str:
+    """First non-empty attribute among `names` (case-insensitive)."""
+    lower = {k.lower(): v for k, v in attrs.items()}
+    for n in names:
+        v = lower.get(n.lower())
+        if v not in (None, "", " ", "Null", "NULL"):
+            return clean(v)
+    return ""
+
+
+def point_of(feature: dict, attrs: dict) -> tuple[float, float] | None:
+    g = feature.get("geometry") or {}
+    if "x" in g and "y" in g and g["x"] is not None:
+        return float(g["y"]), float(g["x"])
+    lat = pick(attrs, "LATITUDE", "LAT")
+    lng = pick(attrs, "LONGITUDE", "LONG", "LON", "LNG")
+    try:
+        return float(lat), float(lng)
+    except ValueError:
+        return None
+
+
+def path_point(feature: dict) -> tuple[float, float] | None:
+    """A representative point of a polyline: the vertex halfway along its longest path."""
+    paths = (feature.get("geometry") or {}).get("paths") or []
+    if not paths:
+        return None
+    path = max(paths, key=len)
+    if not path:
+        return None
+    x, y = path[len(path) // 2][:2]
+    return float(y), float(x)
+
+
+def season_text(attrs: dict) -> str:
+    start = pick(attrs, "OPEN_SEASON_START", "SEASONSTART", "OPENSEASONSTART")
+    end = pick(attrs, "OPEN_SEASON_END", "SEASONEND", "OPENSEASONEND")
+    if start and end:
+        return f"{start} – {end}"
+    return pick(attrs, "OPERATIONALHOURS", "SEASON", "SEASONDESCRIPTION")
+
+
+def strip_html(s: str) -> str:
+    return clean(re.sub(r"<[^>]+>", " ", s or "").replace("&nbsp;", " ").replace("&amp;", "&"))
+
+
+def from_usfs_recreation() -> list[dict]:
+    """USFS rec areas whose marker activity is dispersed camping."""
+    camps: list[dict] = []
+    for layer in arcgis_layers(FS_REC):
+        url = f"{FS_REC}/{layer['id']}"
+        fields, _ = arcgis_fields(url)
+        upper = {f.upper(): f for f in fields}
+        act = next((upper[f] for f in ("MARKERACTIVITY", "ACTIVITYNAME", "ACTIVITY") if f in upper), None)
+        if not act:
+            continue
+        feats = arcgis_query_all(url, f"UPPER({act}) LIKE '%DISPERSED CAMP%'")
+        print(f"USFS rec layer {layer['id']} ({layer.get('name')}): {len(feats)} dispersed-camping features", file=sys.stderr)
+        for f in feats:
+            a = f.get("attributes") or {}
+            p = point_of(f, a)
+            if not p:
+                continue
+            status = pick(a, "OPENSTATUS", "OPEN_STATUS").lower()
+            if status and "closed" in status and "open" not in status:
+                continue
+            rid = pick(a, "RECAREAID", "RECAREA_ID", "OBJECTID")
+            name = title(pick(a, "RECAREANAME", "RECAREA_NAME", "NAME"))
+            area = title(pick(a, "FORESTNAME", "FOREST_NAME", "ADMINFORESTNAME"))
+            desc = strip_html(pick(a, "MARKERACTIVITYDESCRIPTION", "ACTIVITYDESCRIPTION", "RECAREADESCRIPTION"))
+            c = make_camp(f"fs-{rid}", name, p[0], p[1], 1, "usfs", area,
+                          pick(a, "RECAREAURL", "URL"), season_text(a), desc)
+            if c:
+                camps.append(c)
+        if feats:
+            break  # the first layer with an activity field is the point layer
+    return camps
+
+
+def from_usfs_mvum() -> list[dict]:
+    """MVUM road segments designated for dispersed camping alongside, one point per named road."""
+    camps: list[dict] = []
+    for layer in arcgis_layers(FS_MVUM):
+        if "road" not in layer.get("name", "").lower():
+            continue
+        url = f"{FS_MVUM}/{layer['id']}"
+        fields, _ = arcgis_fields(url)
+        disp = [f for f in fields if "DISPERS" in f.upper()]
+        if not disp:
+            print(f"MVUM layer {layer['id']} ({layer.get('name')}): no dispersed-camping field", file=sys.stderr)
+            continue
+        field = disp[0]
+        where = f"{field} IS NOT NULL AND UPPER({field}) <> 'N' AND UPPER({field}) <> 'NO' AND {field} <> ''"
+        try:
+            feats = arcgis_query_all(url, where, extra={"maxAllowableOffset": "0.002"})
+        except Exception as e:  # noqa: BLE001
+            print(f"MVUM layer {layer['id']}: {e}", file=sys.stderr)
+            continue
+        print(f"MVUM layer {layer['id']} ({layer.get('name')}): {len(feats)} segments with {field}", file=sys.stderr)
+        for f in feats:
+            a = f.get("attributes") or {}
+            p = path_point(f)
+            if not p:
+                continue
+            rid = pick(a, "ID", "RTE_CN", "GIS_ID", "OBJECTID")
+            road = pick(a, "NAME", "ROADNAME", "ID")
+            forest = title(pick(a, "FORESTNAME", "ADMINORG_NAME", "FOREST"))
+            veh = []
+            if pick(a, "PASSENGERVEHICLE", "PASSENGER_VEHICLE").lower() in ("open", "yes"):
+                veh.append("passenger vehicles")
+            if pick(a, "HIGHCLEARANCEVEHICLE", "HIGH_CLEARANCE_VEHICLE").lower() in ("open", "yes"):
+                veh.append("high-clearance")
+            note = f"Dispersed camping allowed along this road ({pick(a, field)})"
+            if veh:
+                note += "; open to " + " & ".join(veh)
+            seasonal = pick(a, "SEASONAL", "PASSENGERVEHICLE_DATESOPEN", "PASSENGERVEHICLEDATESOPEN")
+            c = make_camp(f"mvum-{rid}", f"Dispersed camping along {title(road)}" if road else "Dispersed camping (forest road)",
+                          p[0], p[1], 1, "mvum", forest, "", seasonal, note)
+            if c:
+                camps.append(c)
+    return camps
+
+
+# ---------------------------------------------------------------------------- OpenStreetMap
+
+NOT_DRIVE_IN = re.compile(r"\b(hike[- ]?in|walk[- ]?in|boat[- ]?in|paddle[- ]?in|canoe|kayak|backpack|backcountry|"
+                          r"lean[- ]?to|shelter|hut|tent pad only|water access)\b", re.I)
+DISPERSED = re.compile(r"\b(dispers\w*|informal|undeveloped|primitive camp\w*|primitive site|boondock\w*|roadside camp\w*)\b", re.I)
+PUBLIC_LAND = re.compile(r"(forest service|usfs|national forest|bureau of land management|\bblm\b|state forest|"
+                         r"wildlife management|\bwma\b|dcnr|\bdec\b|department of (natural resources|conservation)|"
+                         r"national grassland|corps of engineers|state land|game commission|national recreation area)", re.I)
+
+
+def classify_osm(tags: dict) -> tuple[int, str] | None:
+    """(tier, reason) for an OSM camp feature, or None if it isn't a drive-in dispersed spot."""
+    t = {k: clean(v) for k, v in tags.items()}
+    low = {k: v.lower() for k, v in t.items()}
+    text = " ".join(t.get(k, "") for k in ("name", "description", "note", "camp_site", "operator"))
+    if low.get("backcountry") == "yes" or low.get("walk_in") == "yes" or low.get("boat") == "only":
+        return None
+    if low.get("motor_vehicle") in ("no", "private") or low.get("motorcar") == "no":
+        return None
+    if low.get("access") in ("no", "private", "customers", "members"):
+        return None
+    if low.get("group_only") == "yes" or low.get("scout") == "yes" or low.get("disused") == "yes":
+        return None
+    if any(k.startswith(("disused:", "abandoned:", "was:")) for k in t if k.endswith("tourism")):
+        return None
+    if NOT_DRIVE_IN.search(t.get("name", "")) or low.get("camp_site") in ("backcountry",):
+        return None
+    if low.get("reservation") in ("required", "only"):
+        return None
+    explicit = (low.get("camp_site") in ("dispersed", "informal") or low.get("informal") == "yes"
+                or low.get("impromptu") == "yes" or bool(DISPERSED.search(text)))
+    fee = low.get("fee", "")
+    if fee.startswith("yes") or fee.startswith("$"):
+        return None
+    if explicit:
+        return 2, "dispersed"
+    developed = any(low.get(k) == "yes" for k in ("power_supply", "shower", "sanitary_dump_station", "internet_access"))
+    free = fee == "no" or low.get("charge") in ("0", "none", "free")
+    if free and not developed and (low.get("camp_site", "") in ("basic", "") or PUBLIC_LAND.search(text)):
+        return 3, "free primitive"
+    return None
+
+
+def parse_overpass(data: dict) -> list[dict]:
+    camps = []
+    for e in data.get("elements", []):
+        if "lat" in e:
+            lat, lng = e["lat"], e["lon"]
+        elif "center" in e:
+            lat, lng = e["center"]["lat"], e["center"]["lon"]
+        else:
+            continue
+        tags = e.get("tags") or {}
+        cls = classify_osm(tags)
+        if not cls:
+            continue
+        tier, why = cls
+        name = clean(tags.get("name")) or ("Dispersed campsite" if tier == 2 else "Free primitive campsite")
+        area = clean(tags.get("operator") or tags.get("owner") or "")
+        url = clean(tags.get("website") or tags.get("contact:website") or "")
+        notes = []
+        for k, label in (("toilets", "toilets"), ("drinking_water", "water"), ("fire", "fire ring"), ("tents", "tents"),
+                         ("caravans", "RVs"), ("maxstay", "max stay")):
+            v = clean(tags.get(k))
+            if v:
+                notes.append(f"{label}: {v}")
+        if tags.get("description"):
+            notes.insert(0, clean(tags["description"]))
+        c = make_camp(f"osm-{e['type'][0]}{e['id']}", name, float(lat), float(lng), tier, "osm", area, url,
+                      clean(tags.get("opening_hours") or tags.get("seasonal") or ""), "; ".join(notes))
+        if c:
+            camps.append(c)
+    return camps
+
+
+def from_osm() -> list[dict]:
+    body = urllib.parse.urlencode({"data": OVERPASS_QUERY}).encode()
+    for attempt in range(3):
+        for url in OVERPASS_MIRRORS:
+            try:
+                raw = json.loads(fetch(url, data=body, timeout=1000, retries=1))
+                print(f"OpenStreetMap ({url}): {len(raw.get('elements', []))} camp features", file=sys.stderr)
+                camps = parse_overpass(raw)
+                print(f"OpenStreetMap: {len(camps)} drive-in dispersed/free primitive", file=sys.stderr)
+                return camps
+            except Exception as e:  # noqa: BLE001
+                print(f"Overpass {url} attempt {attempt + 1}: {e}", file=sys.stderr)
+        time.sleep(30)
+    return []
+
+
+# ---------------------------------------------------------------------------- merge + output
+
+
+def dedupe(camps: list[dict], radius_m: float = 150) -> list[dict]:
+    """Drop near-duplicates (the same spot from two sources), keeping the best tier / richest record."""
+    camps = sorted(camps, key=lambda c: (c["tier"], -len(c["note"]) - len(c["url"]), c["id"]))
+    grid: dict[tuple[int, int], list[dict]] = {}
+    out = []
+    for c in camps:
+        cy, cx = int(math.floor(c["lat"] * 200)), int(math.floor(c["lng"] * 200))  # ~500 m cells
+        near = any(dist_m(c["lat"], c["lng"], o["lat"], o["lng"]) < radius_m
+                   for dy in (-1, 0, 1) for dx in (-1, 0, 1) for o in grid.get((cy + dy, cx + dx), []))
+        if near:
+            continue
+        grid.setdefault((cy, cx), []).append(c)
+        out.append(c)
+    ids: dict[str, int] = {}
+    for c in out:  # ids must be unique for pins/avoid lists in saved trips
+        n = ids.get(c["id"], 0)
+        ids[c["id"]] = n + 1
+        if n:
+            c["id"] = f"{c['id']}-{n}"
+    return sorted(out, key=lambda c: (round(c["lat"], 1), round(c["lng"], 1), c["id"]))
+
+
+def build(camps: list[dict], source: str) -> tuple[dict, dict]:
+    camps = dedupe(camps)
+    canonical = json.dumps(camps, sort_keys=True, separators=(",", ":")).encode()
+    version = hashlib.sha256(canonical).hexdigest()[:16]
+    generated = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    meta = {"version": version, "generated": generated, "source": source, "count": len(camps)}
+    return {**meta, "camps": camps}, meta
+
+
+def probe() -> None:
+    for service in (FS_REC, FS_MVUM):
+        try:
+            for layer in arcgis_layers(service):
+                url = f"{service}/{layer['id']}"
+                fields, info = arcgis_fields(url)
+                print(f"\n== {url} '{layer.get('name')}' geom={info.get('geometryType')} max={info.get('maxRecordCount')}")
+                print("   fields:", ", ".join(fields))
+                for f in fields:
+                    if any(s in f.upper() for s in ("ACTIVITY", "DISPERS", "STATUS", "SEASON")):
+                        try:
+                            vals = fetch_json(f"{url}/query", {"where": "1=1", "outFields": f, "returnDistinctValues": "true",
+                                                                "returnGeometry": "false", "f": "json"})
+                            seen = sorted({str((x.get("attributes") or {}).get(f)) for x in vals.get("features", [])})
+                            print(f"   {f} values ({len(seen)}): {seen[:60]}")
+                        except Exception as e:  # noqa: BLE001
+                            print(f"   {f}: {e}")
+        except Exception as e:  # noqa: BLE001
+            print(f"{service}: {e}")
+    try:
+        info = fetch_json(BLM_REC, {"f": "json"})
+        print("\n== BLM recreation services:", [s.get("name") for s in info.get("services", [])])
+    except Exception as e:  # noqa: BLE001
+        print(f"BLM: {e}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out-dir", default="data")
+    ap.add_argument("--probe", action="store_true", help="print remote schemas and exit")
+    ap.add_argument("--force", action="store_true", help="publish even if the list shrank by >20%%")
+    args = ap.parse_args()
+    if args.probe:
+        probe()
+        return 0
+
+    parts, camps = [], []
+    for label, fn in (("USFS dispersed camping areas", from_usfs_recreation),
+                      ("USFS MVUM dispersed-camping roads", from_usfs_mvum),
+                      ("OpenStreetMap (ODbL)", from_osm)):
+        try:
+            got = fn()
+        except Exception as e:  # noqa: BLE001
+            print(f"{label}: failed: {e}", file=sys.stderr)
+            got = []
+        if got:
+            parts.append(f"{label}: {len(got)}")
+        camps += got
+    source = "; ".join(parts)
+    print(f"Collected {len(camps)} ({source})", file=sys.stderr)
+
+    previous = 0
+    try:
+        with open(f"{args.out_dir}/camps-meta.json") as fh:
+            previous = int(json.load(fh).get("count", 0))
+    except (OSError, ValueError):
+        pass
+    full, meta = build(camps, source)
+    if meta["count"] < MIN_CAMPS or (not args.force and meta["count"] < previous * 0.8):
+        print(f"Refusing to publish: {meta['count']} camps (previous {previous}, minimum {MIN_CAMPS})", file=sys.stderr)
+        return 1
+    os.makedirs(args.out_dir, exist_ok=True)
+    try:
+        with open(f"{args.out_dir}/camps-meta.json") as fh:
+            old = json.load(fh)
+        if old.get("version") == meta["version"]:
+            full["generated"] = meta["generated"] = old["generated"]
+    except (OSError, ValueError):
+        pass
+    with open(f"{args.out_dir}/camps.json", "w") as fh:
+        json.dump(full, fh, separators=(",", ":"), ensure_ascii=False)
+    with open(f"{args.out_dir}/camps-meta.json", "w") as fh:
+        json.dump(meta, fh, indent=2)
+        fh.write("\n")
+    by_tier = {t: sum(1 for c in full["camps"] if c["tier"] == t) for t in (1, 2, 3)}
+    print(json.dumps({**meta, "by_tier": by_tier}), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,90 @@
+name: Update camp list
+
+# Refreshes data/camps.json (drive-in dispersed camping areas for the trip planner) from open
+# USFS + OpenStreetMap data and publishes it as the "camps-data" release, which the app polls.
+on:
+  schedule:
+    - cron: "41 7 * * 1" # weekly; camp data changes slowly
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/update_camps.py
+      - .github/workflows/update-camps.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-camps
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test data script
+        run: python -m unittest discover -s scripts -v
+
+      - name: Probe remote schemas
+        continue-on-error: true
+        timeout-minutes: 8
+        run: python scripts/update_camps.py --probe
+
+      - name: Fetch camp list
+        run: python scripts/update_camps.py --out-dir data
+
+      - name: Summary
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, collections
+          d = json.load(open("data/camps.json"))
+          print(f"### {d['count']} camps · version `{d['version']}`\n\nSource: {d['source']}\n")
+          tiers = collections.Counter(c["tier"] for c in d["camps"])
+          srcs = collections.Counter(c["src"] for c in d["camps"])
+          print("| Tier | Camps |\n|---|---|")
+          for t, n in sorted(tiers.items()): print(f"| {t} | {n} |")
+          print("\n| Source | Camps |\n|---|---|")
+          for s, n in sorted(srcs.items()): print(f"| {s} | {n} |")
+          PY
+
+      - name: Commit if changed
+        id: commit
+        run: |
+          git add data/camps.json data/camps-meta.json
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Camp list unchanged."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update camp list ($(jq -r .count data/camps-meta.json) camps)"
+            for i in 1 2 3; do
+              git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break
+              sleep $((i * 10))
+            done
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish camps-data release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view camps-data >/dev/null 2>&1; then
+            gh release create camps-data --title "Camp list (data)" --latest=false \
+              --notes "Machine-updated list of drive-in dispersed camping areas polled by the app's trip planner. Not an app release."
+            changed=true
+          else
+            changed="${{ steps.commit.outputs.changed }}"
+            remote=$(gh release download camps-data -p camps-meta.json -O - 2>/dev/null | jq -r .version || true)
+            [ "$remote" != "$(jq -r .version data/camps-meta.json)" ] && changed=true
+          fi
+          if [ "$changed" = "true" ]; then
+            gh release upload camps-data data/camps.json data/camps-meta.json --clobber
+          fi

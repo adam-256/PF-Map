@@ -1,0 +1,64 @@
+"""Offline tests for update_camps.py (python3 -m unittest discover scripts)."""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
+import update_camps as u  # noqa: E402
+
+
+class ClassifyOsmTest(unittest.TestCase):
+    def test_explicit_dispersed(self):
+        self.assertEqual(u.classify_osm({"tourism": "camp_site", "name": "FR 42 Dispersed Site"})[0], 2)
+        self.assertEqual(u.classify_osm({"tourism": "camp_site", "informal": "yes"})[0], 2)
+        self.assertEqual(u.classify_osm({"tourism": "camp_site", "camp_site": "dispersed"})[0], 2)
+
+    def test_free_primitive(self):
+        self.assertEqual(u.classify_osm({"tourism": "camp_site", "fee": "no", "camp_site": "basic"})[0], 3)
+        self.assertEqual(u.classify_osm({"tourism": "camp_site", "fee": "no", "operator": "Sproul State Forest"})[0], 3)
+
+    def test_rejects(self):
+        for tags in (
+            {"tourism": "camp_site", "name": "Dispersed site", "backcountry": "yes"},
+            {"tourism": "camp_site", "name": "Hike-in Dispersed Site 3"},
+            {"tourism": "camp_site", "name": "Lean-to #2", "fee": "no"},
+            {"tourism": "camp_site", "fee": "yes", "name": "Pine Campground"},
+            {"tourism": "camp_site", "name": "KOA"},  # fee unknown, not dispersed
+            {"tourism": "camp_site", "fee": "no", "access": "private"},
+            {"tourism": "camp_site", "fee": "no", "shower": "yes", "power_supply": "yes"},
+            {"tourism": "camp_site", "fee": "no", "group_only": "yes"},
+            {"tourism": "camp_site", "name": "Dispersed", "reservation": "required"},
+        ):
+            self.assertIsNone(u.classify_osm(tags), tags)
+
+    def test_parse_overpass(self):
+        camps = u.parse_overpass({"elements": [
+            {"type": "node", "id": 1, "lat": 35.2, "lon": -106.4, "tags": {"tourism": "camp_site", "name": "Dispersed camping"}},
+            {"type": "way", "id": 2, "center": {"lat": 41.6, "lon": -79.0}, "tags": {"tourism": "camp_site", "fee": "no"}},
+            {"type": "node", "id": 3, "lat": 61.2, "lon": -149.9, "tags": {"tourism": "camp_site", "informal": "yes"}},  # Alaska
+            {"type": "node", "id": 4, "lat": 40.0, "lon": -80.0, "tags": {"tourism": "camp_site", "fee": "yes"}},
+        ]})
+        self.assertEqual([c["id"] for c in camps], ["osm-n1", "osm-w2"])
+        self.assertEqual(camps[1]["name"], "Free primitive campsite")
+
+
+class MergeTest(unittest.TestCase):
+    def test_dedupe_keeps_best_tier_and_unique_ids(self):
+        a = u.make_camp("fs-1", "A", 40.0, -80.0, 1, "usfs")
+        b = u.make_camp("osm-n1", "B", 40.0005, -80.0005, 2, "osm")  # ~70 m away
+        c = u.make_camp("osm-n2", "C", 40.1, -80.0, 3, "osm")
+        d = u.make_camp("osm-n2", "D", 40.3, -80.0, 3, "osm")
+        out = u.dedupe([b, a, c, d])
+        self.assertEqual(sorted(x["name"] for x in out), ["A", "C", "D"])
+        self.assertEqual(len({x["id"] for x in out}), 3)
+
+    def test_title(self):
+        self.assertEqual(u.title("FR 123 DISPERSED CAMPING"), "FR 123 Dispersed Camping")
+        self.assertEqual(u.title("Mixed Case"), "Mixed Case")
+
+    def test_bounds(self):
+        self.assertIsNone(u.make_camp("x", "x", 21.3, -157.8, 1, "osm"))  # Hawaii
+
+
+if __name__ == "__main__":
+    unittest.main()
