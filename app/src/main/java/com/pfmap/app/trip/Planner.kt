@@ -226,6 +226,8 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
         val cGym: Array<IntArray> // indices into data.gyms
         val cGymT: Array<DoubleArray> // padded minutes camp -> gym
         val tierCost: DoubleArray
+        /** Bit m-1 set = open in month m; 0 = unknown / year-round. */
+        val openMonths: IntArray
         val n: Int
         val gymOv: Array<HashMap<Int, Double>?> = arrayOfNulls(data.gyms.size)
         val regions = HashMap<Int, BooleanArray>()
@@ -275,6 +277,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             cGym = Array(n) { i -> kept[i].gyms.map { it.first }.toIntArray() }
             cGymT = Array(n) { i -> kept[i].gyms.map { it.second * pad }.toDoubleArray() }
             tierCost = DoubleArray(n) { TIER_COST[cand[it].tier.coerceIn(1, 3)] }
+            openMonths = IntArray(n) { seasonMask(cand[it].season) }
 
             // Router results between a club and a candidate camp override the estimate in the inner loop.
             val gymKey = HashMap<String, Int>()
@@ -524,6 +527,11 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
 
             for (di in 0 until dCount) {
                 val spec = specs[di]
+                val monthBit = 1 shl (Dates.month(Dates.plusDays(trip.startDate, spec.day - 1)) - 1)
+                // Tonight's cost of each camp: its tier plus a penalty if it's outside its season.
+                val tierCost = DoubleArray(n) { c ->
+                    this.tierCost[c] + if (openMonths[c] != 0 && openMonths[c] and monthBit == 0) SEASON_PENALTY else 0.0
+                }
                 val visitPos = if (spec.visit >= 0) stops[spec.visit].pos else null
                 val toV = visitPos?.let { ToPoint(it, 0) }
                 val mask = if (spec.region >= 0) region(spec.region) else null
@@ -767,22 +775,35 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
     companion object {
         val TIER_COST = doubleArrayOf(0.0, 0.0, 10.0, 30.0)
 
+        /** Cost (in minutes of driving) of sleeping at a camp outside its listed season. */
+        const val SEASON_PENALTY = 180.0
+
+        /** "May 1 – Oct 31" -> bits for May..Oct; 0 when unknown or year-round. */
+        fun seasonMask(season: String): Int {
+            val parts = season.split('–', '—', '-').map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.size != 2) return 0
+            val a = Dates.monthIndex(parts[0].filter { it.isLetter() })
+            val b = Dates.monthIndex(parts[1].filter { it.isLetter() })
+            if (a <= 0 || b <= 0) return 0
+            var mask = 0
+            var m = a
+            while (true) {
+                mask = mask or (1 shl (m - 1))
+                if (m == b) break
+                m = m % 12 + 1
+            }
+            return if (mask == 0xFFF) 0 else mask
+        }
+
         fun fmtMin(min: Int): String = if (min < 60) "${min}m" else "${min / 60}h ${"%02d".format(min % 60)}m"
 
         fun tripHash(trip: Trip): Int = TripJson.encodeToString(Trip.serializer(), trip.normalized().copy(name = "")).hashCode()
 
         /** "May 1 – Oct 31" style seasons: warn when the night falls outside. */
         fun seasonWarning(camp: Camp, date: String): String? {
-            val s = camp.season
-            if (s.isBlank()) return null
-            val parts = s.split('–', '-', '—').map { it.trim() }.filter { it.isNotEmpty() }
-            if (parts.size != 2) return null
-            val a = Dates.monthIndex(parts[0].filter { it.isLetter() })
-            val b = Dates.monthIndex(parts[1].filter { it.isLetter() })
-            if (a <= 0 || b <= 0) return null
-            val mo = Dates.month(date)
-            val open = if (a <= b) mo in a..b else mo >= a || mo <= b
-            return if (open) null else "${camp.name} is usually open ${s}."
+            val mask = seasonMask(camp.season)
+            if (mask == 0 || mask and (1 shl (Dates.month(date) - 1)) != 0) return null
+            return "${camp.name} is usually open ${camp.season}."
         }
     }
 }
