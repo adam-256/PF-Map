@@ -1,0 +1,60 @@
+name: Plan default trip
+
+# Plans the default Syracuse -> Albuquerque -> Derry trip against the current camp + club data,
+# verifies every drive with the OSRM router, and commits data/default-trip.json. The app seeds its
+# route cache from that file, so the first plan on a phone opens with real drive times.
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Update camp list"]
+    types: [completed]
+  push:
+    paths:
+      - app/src/main/java/com/pfmap/app/trip/**
+      - app/src/test/java/com/pfmap/app/trip/DefaultTripReportTest.kt
+      - .github/workflows/plan-trip.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: plan-trip-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Plan and verify with the router
+        env:
+          TRIP_REPORT: ${{ github.workspace }}/data/default-trip.json
+        run: |
+          if [ ! -s data/camps.json ]; then echo "No camp list yet"; exit 0; fi
+          ./gradlew --no-daemon testDebugUnitTest --tests 'com.pfmap.app.trip.DefaultTripReportTest'
+
+      - name: Commit if changed
+        run: |
+          [ -f data/default-trip.json ] || exit 0
+          git add data/default-trip.json
+          if git diff --cached --quiet; then echo "Unchanged."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update verified default trip plan"
+          branch="${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref_name }}"
+          for i in 1 2 3; do
+            git pull --rebase origin "$branch" && git push origin "HEAD:$branch" && break
+            sleep $((i * 10))
+          done

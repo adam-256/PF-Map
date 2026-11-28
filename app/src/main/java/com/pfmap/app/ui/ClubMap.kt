@@ -65,8 +65,8 @@ import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
 
 /** Free, key-less vector tiles (OpenFreeMap, OpenStreetMap data) with a MapLibre demo fallback. */
-private const val STYLE_PRIMARY = "https://tiles.openfreemap.org/styles/liberty"
-private const val STYLE_FALLBACK = "https://demotiles.maplibre.org/style.json"
+internal const val STYLE_PRIMARY = "https://tiles.openfreemap.org/styles/liberty"
+internal const val STYLE_FALLBACK = "https://demotiles.maplibre.org/style.json"
 
 private const val SRC = "clubs"
 private const val L_CLUSTERS = "club-clusters"

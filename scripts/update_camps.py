@@ -44,14 +44,26 @@ OVERPASS_MIRRORS = [
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
 ]
-OVERPASS_QUERY = """[out:json][timeout:900][maxsize:1073741824];
-area["ISO3166-1"="US"][admin_level=2]->.us;
+OVERPASS_QUERY = """[out:json][timeout:240];
 (
-  nwr["tourism"="camp_site"](area.us);
-  nwr["tourism"="camp_pitch"]["name"~"dispers|primitive|informal",i](area.us);
-  nwr["tourism"="camp_pitch"]["informal"="yes"](area.us);
+  nwr["tourism"="camp_site"]({bbox});
+  nwr["tourism"="camp_pitch"]["name"~"dispers|primitive|informal",i]({bbox});
+  nwr["tourism"="camp_pitch"]["informal"="yes"]({bbox});
 );
 out center tags;"""
+
+
+def us_tiles(lat_step: float = 6.5, lng_step: float = 7.5) -> list[str]:
+    """South,west,north,east boxes covering the contiguous U.S. (small enough for public Overpass)."""
+    tiles = []
+    lat = LAT_RANGE[0]
+    while lat < LAT_RANGE[1]:
+        lng = LNG_RANGE[0]
+        while lng < LNG_RANGE[1]:
+            tiles.append(f"{lat:.2f},{lng:.2f},{min(lat + lat_step, LAT_RANGE[1]):.2f},{min(lng + lng_step, LNG_RANGE[1]):.2f}")
+            lng += lng_step
+        lat += lat_step
+    return tiles
 
 # Contiguous U.S. (the planner is a road-trip tool).
 LAT_RANGE = (24.0, 49.6)
@@ -357,20 +369,39 @@ def parse_overpass(data: dict) -> list[dict]:
     return camps
 
 
-def from_osm() -> list[dict]:
-    body = urllib.parse.urlencode({"data": OVERPASS_QUERY}).encode()
-    for attempt in range(3):
-        for url in OVERPASS_MIRRORS:
-            try:
-                raw = json.loads(fetch(url, data=body, timeout=1000, retries=1))
-                print(f"OpenStreetMap ({url}): {len(raw.get('elements', []))} camp features", file=sys.stderr)
-                camps = parse_overpass(raw)
-                print(f"OpenStreetMap: {len(camps)} drive-in dispersed/free primitive", file=sys.stderr)
-                return camps
-            except Exception as e:  # noqa: BLE001
-                print(f"Overpass {url} attempt {attempt + 1}: {e}", file=sys.stderr)
-        time.sleep(30)
-    return []
+def from_osm(deadline_s: float = 1800) -> list[dict]:
+    """Every tile of the U.S., trying each mirror in turn; a tile that fails everywhere is skipped."""
+    t0 = time.time()
+    elements: dict[str, dict] = {}
+    failed = 0
+    for tile in us_tiles():
+        body = urllib.parse.urlencode({"data": OVERPASS_QUERY.replace("{bbox}", tile)}).encode()
+        got = None
+        for attempt in range(2):
+            for url in OVERPASS_MIRRORS:
+                if time.time() - t0 > deadline_s:
+                    break
+                try:
+                    data = json.loads(fetch(url, data=body, timeout=300, retries=1))
+                    if "remark" in data and "error" in str(data.get("remark", "")).lower():
+                        raise RuntimeError(data["remark"][:200])
+                    got = data
+                    break
+                except Exception as e:  # noqa: BLE001
+                    print(f"Overpass {url} tile {tile} attempt {attempt + 1}: {e}", file=sys.stderr)
+            if got is not None:
+                break
+            time.sleep(15)
+        if got is None:
+            failed += 1
+            continue
+        for e in got.get("elements", []):
+            elements[f"{e['type']}{e['id']}"] = e
+        print(f"OpenStreetMap tile {tile}: {len(got.get('elements', []))} features", file=sys.stderr)
+    camps = parse_overpass({"elements": list(elements.values())})
+    print(f"OpenStreetMap: {len(elements)} camp features, {len(camps)} drive-in dispersed/free primitive, "
+          f"{failed} tiles failed", file=sys.stderr)
+    return camps
 
 
 # ---------------------------------------------------------------------------- merge + output

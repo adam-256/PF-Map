@@ -102,3 +102,8 @@ dependencies {
     implementation(libs.maplibre)
     testImplementation(libs.junit)
 }
+
+tasks.withType<Test>().configureEach {
+    // Let the trip-report test print its itinerary into CI logs.
+    testLogging { showStandardStreams = true }
+}

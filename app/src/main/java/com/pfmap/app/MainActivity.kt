@@ -10,17 +10,32 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.pfmap.app.ui.MainScreen
 import com.pfmap.app.ui.MapViewModel
+import com.pfmap.app.ui.trip.TripScreen
+import com.pfmap.app.ui.trip.TripViewModel
 
 class MainActivity : ComponentActivity() {
     private val vm: MapViewModel by viewModels()
+    private val tripVm: TripViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { AppTheme { MainScreen(vm) } }
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        setContent {
+            AppTheme {
+                // The app reopens on whichever screen was used last.
+                var screen by rememberSaveable { mutableStateOf(prefs.getString("screen", "map") ?: "map") }
+                fun go(to: String) { screen = to; prefs.edit().putString("screen", to).apply() }
+                if (screen == "trip") TripScreen(tripVm, onBack = { go("map") }) else MainScreen(vm, onOpenTrip = { go("trip") })
+            }
+        }
     }
 }
 

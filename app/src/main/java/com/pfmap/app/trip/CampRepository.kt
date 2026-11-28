@@ -1,0 +1,53 @@
+package com.pfmap.app.trip
+
+import android.content.Context
+import com.pfmap.app.BuildConfig
+import com.pfmap.app.data.Http
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Camp list storage + update check, mirroring the club list: the APK bundles a snapshot
+ * (data/camps.json), and on launch the app polls the tiny camps-meta.json published by the
+ * "Update camp list" GitHub Action, downloading the full list only when its hash changed.
+ */
+class CampRepository(private val context: Context) {
+    private val cacheFile = File(context.filesDir, "camps.json")
+    private val repo = BuildConfig.DATA_REPO
+
+    private val sources = listOf(
+        "https://github.com/$repo/releases/download/camps-data/camps-meta.json" to
+            "https://github.com/$repo/releases/download/camps-data/camps.json",
+        "https://raw.githubusercontent.com/$repo/HEAD/data/camps-meta.json" to
+            "https://raw.githubusercontent.com/$repo/HEAD/data/camps.json",
+    )
+
+    suspend fun loadLocal(): CampsFile? = withContext(Dispatchers.IO) {
+        val bundled = runCatching {
+            context.assets.open("camps.json").use { TripJson.decodeFromString(CampsFile.serializer(), it.reader().readText()) }
+        }.getOrNull()
+        val cached = runCatching { TripJson.decodeFromString(CampsFile.serializer(), cacheFile.readText()) }.getOrNull()
+        listOfNotNull(bundled, cached).filter { it.camps.isNotEmpty() }.maxByOrNull { it.generated } ?: bundled ?: cached
+    }
+
+    /** A newer list, or null when up to date / offline. */
+    suspend fun checkForUpdate(current: CampsFile?): CampsFile? = withContext(Dispatchers.IO) {
+        for ((metaUrl, dataUrl) in sources) {
+            try {
+                val meta = TripJson.decodeFromString(CampsMeta.serializer(), Http.get(metaUrl))
+                if (current != null && meta.version == current.version && current.camps.isNotEmpty()) return@withContext null
+                val text = Http.get(dataUrl, timeoutMs = 30_000)
+                val file = TripJson.decodeFromString(CampsFile.serializer(), text)
+                if (file.camps.size < (current?.camps?.size ?: 0) * 7 / 10) error("suspiciously small list")
+                val tmp = File(context.filesDir, "camps.json.tmp")
+                tmp.writeText(text)
+                tmp.renameTo(cacheFile)
+                return@withContext file
+            } catch (_: Exception) {
+                // try the next source
+            }
+        }
+        null
+    }
+}
