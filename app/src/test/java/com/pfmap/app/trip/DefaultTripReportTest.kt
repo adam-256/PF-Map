@@ -57,8 +57,10 @@ class DefaultTripReportTest {
         val times = DriveTimes(RouteCache(prior))
         times.recalibrate()
         val trip = DefaultTrip.create(System.getenv("TRIP_TODAY") ?: "2026-11-28")
-        val refiner = TripRefiner(Planner(data, times), times, OsrmRouter(userAgent = "pf-map-ci/1.0 (trip planner test)"))
+        val planner = Planner(data, times)
+        val refiner = TripRefiner(planner, times, OsrmRouter(userAgent = "pf-map-ci/1.0 (trip planner test)"))
         val plan = refiner.planAndVerify(trip, { println(it) }, rounds = 8)
+        println("last pass: ${planner.lastTimings}")
         val usedCamps = plan.days.mapNotNull { it.campId }.distinct().map { data.campById.getValue(it) }
         val usedClubs = plan.days.map { it.gymId }.distinct().map { data.gymById.getValue(it) }
         // Keep only routes the plan uses (plus their reverse lookups) so the bundled file stays small.
