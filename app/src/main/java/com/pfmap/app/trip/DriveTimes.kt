@@ -66,9 +66,14 @@ class RouteCache(initial: Map<String, RouteEntry> = emptyMap()) {
  * against every router result seen so far.
  */
 class DriveTimes(val cache: RouteCache = RouteCache()) {
-    /** Multiplier on raw estimates, learned from router results (median actual / estimate). */
-    @Volatile var factor: Double = 1.0
+    /** Router minutes ≈ [scale] × distance-based drive time + [accessMin] per camp end; fitted to router results. */
+    @Volatile var scale: Double = 1.0
         private set
+    @Volatile var accessMin: Double = CAMP_ACCESS_MIN
+        private set
+
+    /** Shown in logs and tests. */
+    val factor: Double get() = scale
 
     fun known(a: LatLng, b: LatLng): RouteEntry? = cache.get(a, b)
 
@@ -79,16 +84,37 @@ class DriveTimes(val cache: RouteCache = RouteCache()) {
     fun miles(a: LatLng, b: LatLng): Double = cache.get(a, b)?.miles ?: roadMiles(Geo.miles(a, b))
 
     /** Calibrated estimate from straight-line miles, leaning long so unverified days keep some slack. */
-    fun estimate(crowMiles: Double, campEnds: Int): Double = rawEstimate(crowMiles, campEnds) * factor * UNKNOWN_MARGIN
+    fun estimate(crowMiles: Double, campEnds: Int): Double = estimateFromDrive(rawEstimate(crowMiles, 0), campEnds)
+
+    /** Same, from an already computed uncalibrated drive time (the planner's lookup table). */
+    fun estimateFromDrive(rawDrive: Double, campEnds: Int): Double = (rawDrive * scale + campEnds * accessMin) * UNKNOWN_MARGIN
 
     /** Largest straight-line distance that could still be driven within [minutes] (for pruning). */
-    fun maxCrowMiles(minutes: Double): Double = minutes / 60.0 * 75.0 / (factor.coerceAtLeast(0.6))
+    fun maxCrowMiles(minutes: Double): Double = minutes / 60.0 * 75.0 / scale.coerceAtLeast(0.6)
 
+    /**
+     * Least-squares fit of router time = scale × drive estimate + accessMin × camp ends, so slow
+     * forest-road access at camps doesn't make every long highway drive look slower than it is.
+     */
     fun recalibrate() {
-        val ratios = cache.entries().mapNotNull { (_, e) ->
-            if (e.estMinutes > 20 && e.minutes > 0) e.minutes / e.estMinutes else null
-        }.sorted()
-        if (ratios.size >= 5) factor = ratios[ratios.size / 2].coerceIn(0.7, 1.6)
+        var s11 = 0.0; var s12 = 0.0; var s22 = 0.0; var t1 = 0.0; var t2 = 0.0; var n = 0
+        for ((k, e) in cache.entries()) {
+            if (e.estMinutes <= 3 || e.minutes <= 0) continue
+            val a = RouteCache.parsePoint(k.substringBefore('>')) ?: continue
+            val b = RouteCache.parsePoint(k.substringAfter('>')) ?: continue
+            val drive = rawEstimate(Geo.miles(a, b), 0)
+            val ends = Math.round((e.estMinutes - drive) / CAMP_ACCESS_MIN).toDouble().coerceIn(0.0, 2.0)
+            s11 += drive * drive; s12 += drive * ends; s22 += ends * ends
+            t1 += drive * e.minutes; t2 += ends * e.minutes; n++
+        }
+        if (n < 5) return
+        val det = s11 * s22 - s12 * s12
+        if (s22 < 1e-9 || kotlin.math.abs(det) < 1e-9) {
+            scale = (t1 / s11).coerceIn(0.7, 1.8)
+            return
+        }
+        scale = ((t1 * s22 - t2 * s12) / det).coerceIn(0.7, 1.8)
+        accessMin = ((s11 * t2 - s12 * t1) / det).coerceIn(0.0, 45.0)
     }
 
     /** Record a router result together with the raw estimate it replaces (for calibration). */

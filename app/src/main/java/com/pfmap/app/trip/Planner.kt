@@ -207,8 +207,8 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
         val cap = rules.maxDriveMin.toDouble()
         val capLimit = if (soft) cap * 3 else cap
         val gymCap = rules.maxToGymMin.toDouble()
-        val gymLimit = if (soft) max(gymCap * 2, 90.0) else gymCap
-        val factor = times.factor
+        // Soft mode would rather send you farther for the morning workout than break the daily driving limit.
+        val gymLimit = if (soft) max(gymCap * 4, 240.0) else gymCap
         val m = if (soft) 14 else rules.maxNightsPerCamp.coerceIn(1, 14)
         val userMaxNights = rules.maxNightsPerCamp.coerceIn(1, 14)
 
@@ -307,8 +307,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             return est(fastMiles(gy.lat, gy.lng, cLat[c], cLng[c]), 1)
         }
 
-        fun est(crow: Double, campEnds: Int) =
-            (EstTable.raw(crow) + campEnds * DriveTimes.CAMP_ACCESS_MIN) * factor * DriveTimes.UNKNOWN_MARGIN * pad
+        fun est(crow: Double, campEnds: Int) = times.estimateFromDrive(EstTable.raw(crow), campEnds) * pad
 
         fun tPt(a: LatLng, b: LatLng, campEnds: Int) = times.minutes(a, b, campEnds) * pad
 
@@ -316,7 +315,11 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
 
         fun dayCost(drive: Double): Double {
             var c = drive + alpha * drive * drive / 60.0
-            if (drive > cap) c += 600 + 20 * (drive - cap)
+            if (drive > cap) {
+                // Grows faster than the overage so two slightly long days beat one very long one.
+                val over = drive - cap
+                c += 600 + 20 * over + 0.12 * over * over
+            }
             return c
         }
 
