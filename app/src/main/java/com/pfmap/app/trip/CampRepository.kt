@@ -41,6 +41,13 @@ class CampRepository(private val context: Context) {
         TripJson.decodeFromJsonElement(MapSerializer(String.serializer(), RouteEntry.serializer()), routes)
     }.getOrDefault(emptyMap())
 
+    /** The default trip's plan as verified in CI, if it was made for exactly [trip]. */
+    fun bundledPlan(trip: Trip): Plan? = runCatching {
+        val text = context.assets.open("default-trip.json").use { it.reader().readText() }
+        val plan = TripJson.decodeFromJsonElement(Plan.serializer(), TripJson.parseToJsonElement(text).jsonObject["plan"]!!)
+        plan.takeIf { it.tripHash == Planner.tripHash(trip) && it.days.isNotEmpty() }
+    }.getOrNull()
+
     /** A newer list, or null when up to date / offline. */
     suspend fun checkForUpdate(current: CampsFile?): CampsFile? = withContext(Dispatchers.IO) {
         for ((metaUrl, dataUrl) in sources) {

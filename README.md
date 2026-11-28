@@ -55,6 +55,13 @@ The workflow **Plan default trip** plans the default trip in CI against the curr
 
 Dispersed camping rules vary by forest and season, so always check local orders, fire restrictions and road closures before you go.
 
+### Left out on purpose
+
+- **Weather forecasts.** Forecasts are only useful about a week out, and the planner already avoids camps outside their published season.
+- **Fuel-cost calculator.** It would need more inputs, and the trip totals already give the miles.
+- **Several saved trips.** Undo/redo and *Reset* cover trying variations without a trip list.
+- **Dragging points on the map.** On a phone, a ranked list of alternatives with the time each one costs is faster and more precise.
+
 ## Where the club data comes from
 
 planetfitness.com/clubs is behind a Cloudflare bot wall, so the app doesn't scrape it. Instead, [`scripts/update_clubs.py`](scripts/update_clubs.py) builds `data/clubs.json` from open datasets that already track the official club pages:

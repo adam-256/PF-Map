@@ -94,7 +94,7 @@ class TripViewModel(app: Application) : AndroidViewModel(app) {
             times.recalibrate()
             val today = Dates.fromEpochMillis(System.currentTimeMillis())
             val trip = store.loadTrip() ?: DefaultTrip.create(today).also { store.saveTrip(it) }
-            val saved = store.loadPlan()
+            val saved = store.loadPlan() ?: withContext(Dispatchers.IO) { campsRepo.bundledPlan(trip) }
             val valid = saved != null && saved.tripHash == Planner.tripHash(trip) && saved.days.all { d ->
                 clubs.containsKey(d.gymId) && (d.campId == null || camps.containsKey(d.campId))
             }
