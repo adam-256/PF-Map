@@ -69,6 +69,8 @@ def us_tiles(lat_step: float = 6.5, lng_step: float = 7.5) -> list[str]:
 LAT_RANGE = (24.0, 49.6)
 LNG_RANGE = (-125.0, -66.5)
 MIN_CAMPS = 1000
+# Bump when the filters change on purpose: the shrink guard only compares runs of the same pipeline.
+PIPELINE = 3
 
 # ---------------------------------------------------------------------------- helpers
 
@@ -691,7 +693,7 @@ def build(camps: list[dict], source: str) -> tuple[dict, dict]:
     canonical = json.dumps(camps, sort_keys=True, separators=(",", ":")).encode()
     version = hashlib.sha256(canonical).hexdigest()[:16]
     generated = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    meta = {"version": version, "generated": generated, "source": source, "count": len(camps)}
+    meta = {"version": version, "generated": generated, "source": source, "count": len(camps), "pipeline": PIPELINE}
     return {**meta, "camps": camps}, meta
 
 
@@ -763,7 +765,9 @@ def main() -> int:
     previous = 0
     try:
         with open(f"{args.out_dir}/camps-meta.json") as fh:
-            previous = int(json.load(fh).get("count", 0))
+            prev_meta = json.load(fh)
+        if prev_meta.get("pipeline") == PIPELINE:
+            previous = int(prev_meta.get("count", 0))
     except (OSError, ValueError):
         pass
     full, meta = build(camps, source)
