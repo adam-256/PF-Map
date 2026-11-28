@@ -21,7 +21,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
 
@@ -46,26 +46,37 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/osm/*.geojsonseq
-          key: osm-camps-${{ steps.week.outputs.week }}
+          key: osm-camps-full-${{ steps.week.outputs.week }}
+          # A partial extract from an earlier run this week still saves re-downloading those regions.
+          restore-keys: |
+            osm-camps-partial-${{ steps.week.outputs.week }}-
+            osm-camps-${{ steps.week.outputs.week }}
 
       - name: Extract OpenStreetMap camp sites (Geofabrik + osmium)
         # Regional extracts are far more reliable than a nationwide Overpass query.
+        id: extract
         if: steps.osmcache.outputs.cache-hit != 'true'
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 60
         run: |
           sudo apt-get install -y -qq osmium-tool >/dev/null
           mkdir -p "$RUNNER_TEMP/osm"
           for region in us-northeast us-midwest us-south us-west; do
+            if [ -s "$RUNNER_TEMP/osm/$region.geojsonseq" ]; then echo "$region: cached"; continue; fi
             pbf="$RUNNER_TEMP/osm/$region.osm.pbf"
             curl -fsSL --retry 3 -o "$pbf" "https://download.geofabrik.de/north-america/$region-latest.osm.pbf" || { echo "::warning::$region download failed"; continue; }
             # Camp sites, plus protected-area boundaries to tell public land (where dispersed camping happens) apart.
             osmium tags-filter "$pbf" nwr/tourism=camp_site,camp_pitch nwr/boundary=protected_area,national_park \
               -o "$RUNNER_TEMP/osm/$region-camps.osm.pbf" --overwrite
-            osmium export "$RUNNER_TEMP/osm/$region-camps.osm.pbf" -f geojsonseq -a type,id -o "$RUNNER_TEMP/osm/$region.geojsonseq" --overwrite
+            osmium export "$RUNNER_TEMP/osm/$region-camps.osm.pbf" -f geojsonseq -a type,id -o "$RUNNER_TEMP/osm/$region.part" --overwrite
+            mv "$RUNNER_TEMP/osm/$region.part" "$RUNNER_TEMP/osm/$region.geojsonseq"  # only complete exports count
             rm -f "$pbf"
             echo "$region: $(wc -l < "$RUNNER_TEMP/osm/$region.geojsonseq") features"
           done
+
+      - name: Count extracted regions
+        id: regions
+        run: echo "n=$(ls "$RUNNER_TEMP"/osm/*.geojsonseq 2>/dev/null | wc -l)" >> "$GITHUB_OUTPUT"
 
       - name: Save OpenStreetMap extract for this week's later runs
         if: steps.osmcache.outputs.cache-hit != 'true'
@@ -73,7 +84,8 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/osm/*.geojsonseq
-          key: osm-camps-${{ steps.week.outputs.week }}
+          # Complete extracts get the exact key; partial ones are only a head start for the next run.
+          key: ${{ steps.regions.outputs.n == '4' && format('osm-camps-full-{0}', steps.week.outputs.week) || format('osm-camps-partial-{0}-{1}', steps.week.outputs.week, github.run_id) }}
 
       - name: Fetch camp list
         env:
@@ -81,7 +93,10 @@ jobs:
         run: |
           files=$(ls "$RUNNER_TEMP"/osm/*.geojsonseq 2>/dev/null || true)
           force=""
-          case "$COMMIT_MESSAGE" in *"[force-camps]"*) force="--force";; esac
+          # Only override the shrink guard with all four regions present.
+          if [ "$(ls "$RUNNER_TEMP"/osm/*.geojsonseq 2>/dev/null | wc -l)" -ge 4 ]; then
+            case "$COMMIT_MESSAGE" in *"[force-camps]"*) force="--force";; esac
+          fi
           if [ -n "$files" ]; then
             python scripts/update_camps.py --out-dir data $force --osm-geojsonseq $files
           else
