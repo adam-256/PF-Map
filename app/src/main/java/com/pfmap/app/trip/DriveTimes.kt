@@ -1,7 +1,6 @@
 package com.pfmap.app.trip
 
 import kotlinx.serialization.Serializable
-import java.util.Locale
 import kotlin.math.exp
 
 /** One routed point-to-point drive. */
@@ -15,7 +14,10 @@ data class RouteEntry(val minutes: Double, val miles: Double, val poly: String =
 class RouteCache(initial: Map<String, RouteEntry> = emptyMap()) {
     private val map = LinkedHashMap<String, RouteEntry>(initial)
 
-    @Synchronized fun get(a: LatLng, b: LatLng): RouteEntry? = map[key(a, b)] ?: map[key(b, a)]
+    @Synchronized fun get(a: LatLng, b: LatLng): RouteEntry? {
+        if (map.isEmpty()) return null
+        return map[key(a, b)] ?: map[key(b, a)]
+    }
 
     @Synchronized fun put(a: LatLng, b: LatLng, e: RouteEntry) {
         map[key(a, b)] = e
@@ -37,7 +39,19 @@ class RouteCache(initial: Map<String, RouteEntry> = emptyMap()) {
 
     companion object {
         const val MAX = 6000
-        fun pointKey(p: LatLng) = String.format(Locale.US, "%.4f,%.4f", p.lat, p.lng)
+        fun pointKey(p: LatLng): String = StringBuilder(24).also { fixed4(p.lat, it); it.append(','); fixed4(p.lng, it) }.toString()
+
+        /** Same text as "%.4f" (half-up), without String.format's cost in the planner's inner loops. */
+        private fun fixed4(v: Double, sb: StringBuilder) {
+            val scaled = java.math.BigDecimal(v).setScale(4, java.math.RoundingMode.HALF_UP).unscaledValue().toLong()
+            val neg = scaled < 0
+            val a = kotlin.math.abs(scaled)
+            if (neg) sb.append('-')
+            sb.append(a / 10000).append('.')
+            val frac = (a % 10000).toString()
+            repeat(4 - frac.length) { sb.append('0') }
+            sb.append(frac)
+        }
         fun key(a: LatLng, b: LatLng) = pointKey(a) + ">" + pointKey(b)
         fun parsePoint(s: String): LatLng? = s.split(',').takeIf { it.size == 2 }?.let { (a, b) ->
             val lat = a.toDoubleOrNull() ?: return null

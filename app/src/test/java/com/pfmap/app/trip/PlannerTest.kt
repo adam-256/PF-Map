@@ -137,6 +137,13 @@ class PlannerTest {
         assertEquals(pts, Geo.decodePolyline(enc))
     }
 
+    @Test fun pointKeyMatchesFormat() {
+        for (v in listOf(43.04812, -76.14745, 35.08449999, -106.65045, 12.3456789)) {
+            val p = LatLng(v, -v)
+            assertEquals(String.format(java.util.Locale.US, "%.4f,%.4f", p.lat, p.lng), RouteCache.pointKey(p))
+        }
+    }
+
     @Test fun datesWork() {
         assertEquals("2027-03-01", Dates.plusDays("2027-02-28", 1))
         assertEquals("2028-02-29", Dates.plusDays("2028-02-28", 1))

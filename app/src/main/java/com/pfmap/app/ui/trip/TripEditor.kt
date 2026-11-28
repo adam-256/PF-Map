@@ -201,7 +201,7 @@ fun TripEditor(vm: TripViewModel, state: TripUi) {
 @Composable
 private fun LegRow(i: Int, leg: Leg, resolved: Int?, toName: String, onChange: (Leg) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 2.dp, bottom = 6.dp)) {
-        Text("↓ To ${toName.substringBefore(",")}: ${resolved?.let { "$it day${if (it == 1) "" else "s"}" } ?: "…"} of travel",
+        Text("↓ To ${toName.substringBefore(",")}: ${resolved?.takeIf { it > 0 }?.let { "$it day${if (it == 1) "" else "s"}" } ?: "…"} of travel",
             style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(leg.mode == LegMode.FILL, onClick = { onChange(leg.copy(mode = LegMode.FILL)) }, label = { Text("Fill") })

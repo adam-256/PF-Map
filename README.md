@@ -16,6 +16,44 @@ An Android app that shows every Planet Fitness club in the U.S. on one interacti
 - **My location and nearest club.** One button centers the map on you, and a second jumps straight to the closest club.
 - **Club list updates on every startup.** The app shows its saved list right away, then downloads a small manifest of about 200 bytes. It fetches the full list only when the content hash has changed, and then tells you how many clubs were added or removed. Offline, it keeps using the saved list.
 
+## Trip planner
+
+Tap **Trip planner** on the map to plan a road trip in which **every morning starts at a Planet Fitness** (a workout and a shower) and **every night ends at a drive-in dispersed camping area**, with a hard cap on daily driving. It opens on the trip it was built for: Syracuse, NY → Albuquerque, NM → Derry, NH in 39 days, with no more than 6 hours of driving per day. The outbound leg takes the spare days and the return is as quick as the limit allows.
+
+Everything can be changed, and each change re-plans the trip straight away:
+
+- **Destinations.** Add, remove, reorder or replace stops by searching for any place or club. Each stop is either passed through or stayed at for some days, with camps within a radius you set.
+- **Timeline.** You set the start date and trip length. Each leg is set to *Fill* (takes the leftover days), *Fastest* (the fewest days the limit allows) or *Fixed* (exactly N days).
+- **Rules.** You set the most driving per day, the farthest the morning club can be from camp, and the most nights in a row at one camp. You can pad router times for fuel, food and slow forest roads. You can also limit camps to confirmed dispersed sites, and choose a pace: *new camp daily*, *balanced* or *linger*.
+- **Individual days.** Tap a day to see its club (with hours) and its camp, and to:
+  - open that day's whole drive in Google Maps;
+  - swap the camp or club for a ranked alternative ("+12 min");
+  - pin the day, or mark a place as never to use;
+  - *Keep days 1–N*, which freezes what you've done so far and re-plans only what's ahead.
+- **Undo/redo** for every edit. **Share** sends the itinerary as text with map links.
+
+If the rules can't all be met, the planner still produces the closest plan. A *Things to check* list then names each problem day and offers a one-tap fix, such as adding a day to that leg or allowing a longer drive to the morning club.
+
+### How it plans
+
+The planner runs on the phone. It treats the whole timeline as one optimization over *(night, camp, nights in a row)*:
+
+- **Rule for each day:** start at last night's camp, go to a Planet Fitness within the morning limit, visit any stop due that day, then end at tonight's camp, all within the daily limit.
+- **What it minimizes:** a cost that grows faster than linearly with each day's driving, so drives come out even, plus small costs for moving camp and for less certain sites.
+
+It first plans with distance-based estimates. It then sends every drive in the plan to the [OSRM](https://project-osrm.org/) public router in a few batched requests, feeds the real times back (exact pairs, plus a recalibrated estimate for the rest) and plans again until the plan stops changing. Router results are cached on the phone, so later edits only route what's new. Offline, it plans from estimates and marks those times with ≈.
+
+### Where the camp data comes from
+
+[`scripts/update_camps.py`](scripts/update_camps.py) builds `data/camps.json` every week (workflow **Update camp list**, published to the `camps-data` release, which the app polls). It uses only open sources:
+
+1. **U.S. Forest Service** recreation opportunities with the *Dispersed Camping* activity (public domain). These are tier 1. Their seasons are normalized, and the app warns when a night falls outside one.
+2. **OpenStreetMap** camp sites (ODbL). Sites tagged or named as dispersed or informal are tier 2. Free primitive sites with no hookups or showers are tier 3, which *Confirmed dispersed sites only* leaves out. Hike-in, boat-in, backcountry, private, group-only, reservation-only and paid sites are dropped.
+
+The workflow **Plan default trip** plans the default trip in CI against the current data, checks every drive with the router, and commits [`data/default-trip.json`](data/default-trip.json). The app seeds its route cache from that file, so the first plan opens with real drive times.
+
+Dispersed camping rules vary by forest and season, so always check local orders, fire restrictions and road closures before you go.
+
 ## Where the club data comes from
 
 planetfitness.com/clubs is behind a Cloudflare bot wall, so the app doesn't scrape it. Instead, [`scripts/update_clubs.py`](scripts/update_clubs.py) builds `data/clubs.json` from open datasets that already track the official club pages:

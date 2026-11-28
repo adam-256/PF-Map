@@ -141,12 +141,12 @@ def make_camp(cid: str, name: str, lat: float, lng: float, tier: int, src: str, 
 
 def arcgis_layers(service: str) -> list[dict]:
     info = fetch_json(service, {"f": "json"})
-    return info.get("layers", [])
+    return info.get("layers") or []
 
 
 def arcgis_fields(layer_url: str) -> tuple[list[str], dict]:
     info = fetch_json(layer_url, {"f": "json"})
-    return [f["name"] for f in info.get("fields", [])], info
+    return [f["name"] for f in (info.get("fields") or [])], info
 
 
 def arcgis_query_all(layer_url: str, where: str, out_fields: str = "*", geometry: bool = True,
@@ -205,12 +205,40 @@ def path_point(feature: dict) -> tuple[float, float] | None:
     return float(y), float(x)
 
 
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def norm_day(s: str) -> str:
+    """'05/01', '5/1/2024', '15 April', 'April 15' -> 'May 1' / 'Apr 15'; '' if unparseable."""
+    s = clean(s).lstrip("*").strip()
+    m = re.match(r"^(\d{1,2})/(\d{1,2})(?:/\d{2,4})?\b", s)
+    if m:
+        mo, d = int(m.group(1)), int(m.group(2))
+    else:
+        m = re.match(r"^(\d{1,2})\s+([A-Za-z]{3,})", s) or re.match(r"^([A-Za-z]{3,})\.?\s+(\d{1,2})\b", s)
+        if not m:
+            return ""
+        a, b = m.group(1), m.group(2)
+        day, name = (a, b) if a.isdigit() else (b, a)
+        mo = next((i + 1 for i, n in enumerate(MONTHS) if name.lower().startswith(n.lower())), 0)
+        d = int(day)
+    if not (1 <= mo <= 12 and 1 <= d <= 31):
+        return ""
+    return f"{MONTHS[mo - 1]} {d}"
+
+
 def season_text(attrs: dict) -> str:
-    start = pick(attrs, "OPEN_SEASON_START", "SEASONSTART", "OPENSEASONSTART")
-    end = pick(attrs, "OPEN_SEASON_END", "SEASONEND", "OPENSEASONEND")
-    if start and end:
-        return f"{start} – {end}"
-    return pick(attrs, "OPERATIONALHOURS", "SEASON", "SEASONDESCRIPTION")
+    """Normalised 'May 1 – Oct 15', 'Year-round', or ''."""
+    raw_end = pick(attrs, "OPEN_SEASON_END", "SEASONEND", "OPENSEASONEND")
+    if "reduced service" in raw_end.lower():
+        return "Year-round"
+    a = norm_day(pick(attrs, "OPEN_SEASON_START", "SEASONSTART", "OPENSEASONSTART"))
+    b = norm_day(raw_end)
+    if a and b:
+        if (a, b) in (("Jan 1", "Dec 31"),):
+            return "Year-round"
+        return f"{a} – {b}"
+    return ""
 
 
 def strip_html(s: str) -> str:
@@ -369,11 +397,17 @@ def parse_overpass(data: dict) -> list[dict]:
     return camps
 
 
-def from_osm(deadline_s: float = 1800) -> list[dict]:
-    """Every tile of the U.S., trying each mirror in turn; a tile that fails everywhere is skipped."""
+def in_tile(c: dict, tile: str) -> bool:
+    s_, w, n, e = map(float, tile.split(","))
+    return s_ <= c["lat"] < n and w <= c["lng"] < e
+
+
+def from_osm(previous: list[dict] | None = None, deadline_s: float = 1800) -> list[dict]:
+    """Every tile of the U.S., trying each mirror in turn. A tile that fails everywhere keeps the
+    OpenStreetMap camps the previous published list had there, so a bad Overpass day can't erase them."""
     t0 = time.time()
     elements: dict[str, dict] = {}
-    failed = 0
+    failed: list[str] = []
     for tile in us_tiles():
         body = urllib.parse.urlencode({"data": OVERPASS_QUERY.replace("{bbox}", tile)}).encode()
         got = None
@@ -393,15 +427,16 @@ def from_osm(deadline_s: float = 1800) -> list[dict]:
                 break
             time.sleep(15)
         if got is None:
-            failed += 1
+            failed.append(tile)
             continue
         for e in got.get("elements", []):
             elements[f"{e['type']}{e['id']}"] = e
         print(f"OpenStreetMap tile {tile}: {len(got.get('elements', []))} features", file=sys.stderr)
     camps = parse_overpass({"elements": list(elements.values())})
+    kept = [c for c in (previous or []) if c.get("src") == "osm" and any(in_tile(c, t) for t in failed)]
     print(f"OpenStreetMap: {len(elements)} camp features, {len(camps)} drive-in dispersed/free primitive, "
-          f"{failed} tiles failed", file=sys.stderr)
-    return camps
+          f"{len(failed)} tiles failed (kept {len(kept)} camps from the previous list there)", file=sys.stderr)
+    return camps + kept
 
 
 # ---------------------------------------------------------------------------- merge + output
@@ -439,7 +474,7 @@ def build(camps: list[dict], source: str) -> tuple[dict, dict]:
 
 
 def probe() -> None:
-    for service in (FS_REC, FS_MVUM):
+    for service in (FS_MVUM, f"{BLM_REC}/BLM_Natl_Recs_pts/MapServer", f"{BLM_REC}/BLM_Natl_Recreation_Sites_Facilities/MapServer"):
         try:
             for layer in arcgis_layers(service):
                 url = f"{service}/{layer['id']}"
@@ -447,7 +482,7 @@ def probe() -> None:
                 print(f"\n== {url} '{layer.get('name')}' geom={info.get('geometryType')} max={info.get('maxRecordCount')}")
                 print("   fields:", ", ".join(fields))
                 for f in fields:
-                    if any(s in f.upper() for s in ("ACTIVITY", "DISPERS", "STATUS", "SEASON")):
+                    if any(s in f.upper() for s in ("ACTIVITY", "DISPERS", "CAMP", "TYPE", "SYMBOL", "STATUS")):
                         try:
                             vals = fetch_json(f"{url}/query", {"where": "1=1", "outFields": f, "returnDistinctValues": "true",
                                                                 "returnGeometry": "false", "f": "json"})
@@ -474,10 +509,16 @@ def main() -> int:
         probe()
         return 0
 
+    prev_camps: list[dict] = []
+    try:
+        with open(f"{args.out_dir}/camps.json") as fh:
+            prev_camps = json.load(fh).get("camps", [])
+    except (OSError, ValueError):
+        pass
     parts, camps = [], []
     for label, fn in (("USFS dispersed camping areas", from_usfs_recreation),
                       ("USFS MVUM dispersed-camping roads", from_usfs_mvum),
-                      ("OpenStreetMap (ODbL)", from_osm)):
+                      ("OpenStreetMap (ODbL)", lambda: from_osm(prev_camps))):
         try:
             got = fn()
         except Exception as e:  # noqa: BLE001

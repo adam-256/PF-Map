@@ -125,11 +125,12 @@ fun TripScreen(vm: TripViewModel, onBack: () -> Unit) {
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to club map") } },
                 actions = {
                     IconButton(onClick = vm::undo, enabled = s.canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
-                    IconButton(onClick = vm::redo, enabled = s.canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, "Redo") }
                     IconButton(onClick = { showEditor = true }) { Icon(Icons.Filled.Edit, "Edit trip") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Redo") }, enabled = s.canRedo, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Redo, null) },
+                                onClick = { menu = false; vm.redo() })
                             DropdownMenuItem(text = { Text("Share itinerary") }, leadingIcon = { Icon(Icons.Filled.Share, null) }, onClick = {
                                 menu = false
                                 val t = s.trip
@@ -177,9 +178,28 @@ fun TripScreen(vm: TripViewModel, onBack: () -> Unit) {
             HorizontalDivider()
             val plan = s.plan
             val trip = s.trip
-            if (plan == null || trip == null) {
-                Box(Modifier.fillMaxWidth().weight(0.58f), contentAlignment = Alignment.Center) {
-                    Text(if (s.busy != null) "Building your plan…" else "No plan yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (plan == null || trip == null || plan.days.isEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().weight(0.58f).padding(24.dp),
+                    verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val why = plan?.problems?.firstOrNull()?.message
+                    Text(
+                        when {
+                            s.busy != null -> "Building your plan…"
+                            why != null -> why
+                            else -> "No plan yet"
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge,
+                    )
+                    if (s.busy == null && plan != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "${s.campCount} camps loaded. Try a longer daily limit, a wider morning-club radius, or including primitive sites (Edit).",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                        )
+                        TextButton(onClick = { vm.replan() }) { Text("Try again") }
+                    }
                 }
             } else {
                 val problemDays = plan.problems.filter { it.day > 0 }.groupBy { it.day }
@@ -223,7 +243,7 @@ fun TripScreen(vm: TripViewModel, onBack: () -> Unit) {
 
 @Composable
 private fun Summary(s: TripUi, onProblems: () -> Unit) {
-    val p = s.plan ?: return
+    val p = s.plan?.takeIf { it.days.isNotEmpty() } ?: return
     val errors = p.problems.count { it.severity == Severity.ERROR }
     val warns = p.problems.count { it.severity == Severity.WARN }
     val moves = p.days.count { !it.stayedPut && it.campId != null }

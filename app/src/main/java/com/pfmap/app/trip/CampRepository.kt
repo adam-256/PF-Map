@@ -5,6 +5,9 @@ import com.pfmap.app.BuildConfig
 import com.pfmap.app.data.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 
 /**
@@ -30,6 +33,13 @@ class CampRepository(private val context: Context) {
         val cached = runCatching { TripJson.decodeFromString(CampsFile.serializer(), cacheFile.readText()) }.getOrNull()
         listOfNotNull(bundled, cached).filter { it.camps.isNotEmpty() }.maxByOrNull { it.generated } ?: bundled ?: cached
     }
+
+    /** Router results for the default trip, verified in CI (data/default-trip.json), to seed a fresh install. */
+    fun bundledRoutes(): Map<String, RouteEntry> = runCatching {
+        val text = context.assets.open("default-trip.json").use { it.reader().readText() }
+        val routes = TripJson.parseToJsonElement(text).jsonObject["routes"] ?: return emptyMap()
+        TripJson.decodeFromJsonElement(MapSerializer(String.serializer(), RouteEntry.serializer()), routes)
+    }.getOrDefault(emptyMap())
 
     /** A newer list, or null when up to date / offline. */
     suspend fun checkForUpdate(current: CampsFile?): CampsFile? = withContext(Dispatchers.IO) {

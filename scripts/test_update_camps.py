@@ -62,3 +62,12 @@ class MergeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeasonTest(unittest.TestCase):
+    def test_norm_day(self):
+        self.assertEqual(u.norm_day("05/01"), "May 1")
+        self.assertEqual(u.norm_day("15 April"), "Apr 15")
+        self.assertEqual(u.norm_day("**April 15 - Nov 30"), "Apr 15")
+        self.assertEqual(u.norm_day("."), "")
+        self.assertEqual(u.season_text({"open_season_start": "01/01", "open_season_end": "12/31"}), "Year-round")

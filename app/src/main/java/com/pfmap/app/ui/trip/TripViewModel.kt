@@ -69,7 +69,7 @@ class TripViewModel(app: Application) : AndroidViewModel(app) {
     private val store = TripStore(app.filesDir)
     private val campsRepo = CampRepository(app)
     private val clubsRepo = ClubRepository(app)
-    private val times = DriveTimes(RouteCache(store.loadRoutes()))
+    private val times = DriveTimes(RouteCache(store.loadRoutes().ifEmpty { campsRepo.bundledRoutes() }))
     private val router = OsrmRouter()
     private var data: TripData? = null
     private var planner: Planner? = null

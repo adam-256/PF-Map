@@ -46,6 +46,8 @@ private const val MAX_CANDIDATES = 2200
  * them, so the user always gets a plan plus a list of fixes.
  */
 class Planner(private val data: TripData, private val times: DriveTimes) {
+    /** Where the last plan spent its time (for tuning). */
+    @Volatile var lastTimings: String = ""
 
     private val gymGrid = Grid(data.gyms.size, { data.gyms[it].lat }, { data.gyms[it].lng }, 0.5)
 
@@ -195,6 +197,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
     }
 
     private inner class Session(val trip: Trip, val soft: Boolean) {
+        val tInit = System.nanoTime()
         val rules = trip.rules
         val stops = trip.stops
         val pad = 1.0 + rules.padPercent / 100.0
@@ -502,7 +505,9 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
 
         fun run(): Plan? {
             if (n == 0) return null
+            val t0 = System.nanoTime()
             buildNeighbours()
+            val t1 = System.nanoTime()
             val legDays = resolveLegDays() ?: return null
             val specs = buildSpecs(legDays)
             val dCount = specs.size
@@ -631,6 +636,9 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                 morningGym[di] = gymAt[di]!![s]
                 s = par[di]!![s]
             }
+            val t2 = System.nanoTime()
+            lastTimings = "cands=$n candidates=${(t0 - tInit) / 1_000_000}ms neighbours=${(t1 - t0) / 1_000_000}ms " +
+                "dp=${(t2 - t1) / 1_000_000}ms pairs=${nbB!!.sumOf { it.size }}"
             return assemble(specs, legDays, nightCamp, morningGym, startPos)
         }
 
