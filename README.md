@@ -49,7 +49,12 @@ It first plans with distance-based estimates. It then sends every drive in the p
 [`scripts/update_camps.py`](scripts/update_camps.py) builds `data/camps.json` every week (workflow **Update camp list**, published to the `camps-data` release, which the app polls). It uses only open sources:
 
 1. **U.S. Forest Service** recreation opportunities with the *Dispersed Camping* activity (public domain). These are tier 1. Their seasons are normalized, and the app warns when a night falls outside one.
-2. **OpenStreetMap** camp sites (ODbL). Sites tagged or named as dispersed or informal are tier 2. Free primitive sites with no hookups or showers are tier 3, which *Confirmed dispersed sites only* leaves out. Hike-in, boat-in, backcountry, private, group-only, reservation-only and paid sites are dropped.
+2. **OpenStreetMap** camp sites (ODbL), read from Geofabrik's regional extracts with osmium. Sites tagged or named as dispersed or informal are tier 2. Tier 3, which *Confirmed dispersed sites only* leaves out, covers two kinds of site:
+   - free primitive sites with no hookups or showers;
+   - unnamed, unpriced spots with no facilities, kept only when they lie on public land and aren't one site of a developed campground.
+
+   Public land means national forests, grasslands, BLM land, state forests and wildlife areas, taken from OSM protected-area boundaries. Hike-in, boat-in, backcountry, private, group-only, reservation-only and paid sites are dropped.
+3. **Drive-in check.** Each site is snapped to the nearest road a car can route on with OSRM. Tier-3 sites more than 800 m from such a road, and tier-2 sites more than 3 km away, are dropped. The app shows the distance when the last stretch is likely a dirt track.
 
 The workflow **Plan default trip** plans the default trip in CI against the current data, checks every drive with the router, and commits [`data/default-trip.json`](data/default-trip.json). The app seeds its route cache from that file, so the first plan opens with real drive times.
 
