@@ -144,7 +144,7 @@ class TripRefiner(private val planner: Planner, private val times: DriveTimes, p
         fun update(message: String)
     }
 
-    fun planAndVerify(trip: Trip, progress: Progress = Progress { }, rounds: Int = 4): Plan {
+    fun planAndVerify(trip: Trip, progress: Progress = Progress { }, rounds: Int = 6): Plan {
         progress.update("Planning…")
         var plan = planner.plan(trip)
         if (router == null) return plan

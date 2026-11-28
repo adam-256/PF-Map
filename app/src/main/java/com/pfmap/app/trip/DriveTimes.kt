@@ -78,8 +78,8 @@ class DriveTimes(val cache: RouteCache = RouteCache()) {
 
     fun miles(a: LatLng, b: LatLng): Double = cache.get(a, b)?.miles ?: roadMiles(Geo.miles(a, b))
 
-    /** Calibrated estimate from straight-line miles. */
-    fun estimate(crowMiles: Double, campEnds: Int): Double = rawEstimate(crowMiles, campEnds) * factor
+    /** Calibrated estimate from straight-line miles, leaning long so unverified days keep some slack. */
+    fun estimate(crowMiles: Double, campEnds: Int): Double = rawEstimate(crowMiles, campEnds) * factor * UNKNOWN_MARGIN
 
     /** Largest straight-line distance that could still be driven within [minutes] (for pruning). */
     fun maxCrowMiles(minutes: Double): Double = minutes / 60.0 * 75.0 / (factor.coerceAtLeast(0.6))
@@ -97,6 +97,9 @@ class DriveTimes(val cache: RouteCache = RouteCache()) {
     }
 
     companion object {
+        /** Estimates are scaled up this much until the router confirms them. */
+        const val UNKNOWN_MARGIN = 1.08
+
         /** Extra minutes for each end of a drive that is a camp (forest roads, finding the spot). */
         const val CAMP_ACCESS_MIN = 6.0
 

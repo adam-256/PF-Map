@@ -304,7 +304,8 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             return est(fastMiles(gy.lat, gy.lng, cLat[c], cLng[c]), 1)
         }
 
-        fun est(crow: Double, campEnds: Int) = (EstTable.raw(crow) + campEnds * DriveTimes.CAMP_ACCESS_MIN) * factor * pad
+        fun est(crow: Double, campEnds: Int) =
+            (EstTable.raw(crow) + campEnds * DriveTimes.CAMP_ACCESS_MIN) * factor * DriveTimes.UNKNOWN_MARGIN * pad
 
         fun tPt(a: LatLng, b: LatLng, campEnds: Int) = times.minutes(a, b, campEnds) * pad
 
