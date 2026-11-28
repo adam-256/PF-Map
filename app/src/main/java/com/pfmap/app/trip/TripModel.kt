@@ -16,6 +16,10 @@ data class Camp(
     val url: String = "",
     val season: String = "",
     val note: String = "",
+    /** Public land the site sits on (from OpenStreetMap protected areas), if known. */
+    val land: String = "",
+    /** Metres to the nearest road a car can route on; -1 if unchecked. */
+    val road: Int = -1,
 ) {
     val pos: LatLng get() = LatLng(lat, lng)
 
@@ -24,8 +28,15 @@ data class Camp(
             "usfs" -> "USFS dispersed camping area"
             "mvum" -> "USFS road open to dispersed camping"
             "blm" -> "BLM dispersed camping"
-            else -> if (tier <= 2) "Dispersed site (OpenStreetMap)" else "Free primitive site (OpenStreetMap)"
+            else -> when {
+                tier <= 2 -> "Dispersed site (OpenStreetMap)"
+                name.startsWith("Unnamed") -> "Primitive spot on public land (OpenStreetMap)"
+                else -> "Free primitive site (OpenStreetMap)"
+            }
         }
+
+    /** Where it is, for one-line display: the managing area or the public land it's on. */
+    val place: String get() = area.ifBlank { land }
 }
 
 @Serializable

@@ -133,6 +133,8 @@ def make_camp(cid: str, name: str, lat: float, lng: float, tier: int, src: str, 
         "url": clean(url),
         "season": clean(season)[:40],
         "note": clean(note)[:160],
+        "land": "",
+        "road": -1,
     }
 
 
@@ -407,13 +409,38 @@ def parse_overpass(data: dict) -> list[dict]:
     return camps
 
 
-def read_geojsonseq(path: str) -> list[dict]:
-    """Overpass-shaped elements from `osmium export -f geojsonseq -a type,id` output."""
+# Public land where dispersed camping is the norm (or commonly allowed). National parks and state
+# parks are deliberately absent: camping there means a paid campground or a backcountry permit.
+PUBLIC_AREA = re.compile(r"(national forest|national grassland|state forest|bureau of land management|\bblm\b|"
+                         r"wildlife management area|game lands?\b|wildlife area|conservation area|state wildlife|"
+                         r"national recreation area|public hunting|forest service|wildlife refuge|state game)", re.I)
+
+
+def _rings_of(geom: dict) -> list[list[list[list[float]]]]:
+    """[[outer, hole, ...], ...] for a Polygon / MultiPolygon, rings decimated to <= 1500 vertices."""
+    t = geom.get("type")
+    polys = [geom.get("coordinates") or []] if t == "Polygon" else geom.get("coordinates") or [] if t == "MultiPolygon" else []
     out = []
+    for poly in polys:
+        rings = []
+        for ring in poly:
+            step = max(1, len(ring) // 1500)
+            rings.append(ring[::step] + ([ring[-1]] if step > 1 else []))
+        if rings and len(rings[0]) >= 4:
+            out.append(rings)
+    return out
+
+
+def read_geojsonseq(path: str) -> tuple[list[dict], list[dict]]:
+    """(camp elements shaped like Overpass output, public-land areas) from `osmium export -f geojsonseq -a type,id`."""
+    camps, lands = [], []
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             line = line.strip().lstrip("\x1e")
             if not line:
+                continue
+            is_camp = '"tourism":"camp_' in line.replace(" ", "")
+            if not is_camp and not ('"boundary"' in line and PUBLIC_AREA.search(line)):
                 continue
             try:
                 f = json.loads(line)
@@ -421,6 +448,13 @@ def read_geojsonseq(path: str) -> list[dict]:
                 continue
             props = f.get("properties") or {}
             g = f.get("geometry") or {}
+            if not is_camp:
+                label = " ".join(str(props.get(k, "")) for k in ("name", "operator", "owner", "protection_title"))
+                if PUBLIC_AREA.search(label):
+                    polys = _rings_of(g)
+                    if polys:
+                        lands.append({"name": clean(props.get("name") or props.get("operator")), "polys": polys})
+                continue
             pts: list = []
 
             def walk(c):
@@ -438,20 +472,112 @@ def read_geojsonseq(path: str) -> list[dict]:
             oid = props.pop("@id", None)
             if oid is None:
                 continue
-            out.append({"type": typ, "id": int(oid), "lat": lat, "lon": lng, "tags": props})
-    return out
+            camps.append({"type": typ, "id": int(oid), "lat": lat, "lon": lng, "tags": props})
+    return camps, lands
+
+
+def _in_ring(x: float, y: float, ring: list) -> bool:
+    inside = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i][0], ring[i][1]
+        xj, yj = ring[j][0], ring[j][1]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+class LandIndex:
+    """Point-in-polygon lookup over public-land areas, bucketed by 0.5° bounding boxes."""
+
+    def __init__(self, lands: list[dict]):
+        self.items = []
+        self.grid: dict[tuple[int, int], list[int]] = {}
+        for land in lands:
+            for rings in land["polys"]:
+                xs = [p[0] for p in rings[0]]
+                ys = [p[1] for p in rings[0]]
+                k = len(self.items)
+                self.items.append((land["name"], rings, min(xs), min(ys), max(xs), max(ys)))
+                for gy in range(int(math.floor(min(ys) * 2)), int(math.floor(max(ys) * 2)) + 1):
+                    for gx in range(int(math.floor(min(xs) * 2)), int(math.floor(max(xs) * 2)) + 1):
+                        self.grid.setdefault((gy, gx), []).append(k)
+
+    def __len__(self):
+        return len(self.items)
+
+    def find(self, lat: float, lng: float) -> str | None:
+        for k in self.grid.get((int(math.floor(lat * 2)), int(math.floor(lng * 2))), []):
+            name, rings, x0, y0, x1, y1 = self.items[k]
+            if not (x0 <= lng <= x1 and y0 <= lat <= y1):
+                continue
+            if _in_ring(lng, lat, rings[0]) and not any(_in_ring(lng, lat, h) for h in rings[1:]):
+                return name or "public land"
+        return None
 
 
 def from_osm_files(paths: list[str]) -> list[dict]:
     elements: dict[str, dict] = {}
+    lands: list[dict] = []
     for p in paths:
-        els = read_geojsonseq(p)
-        print(f"OpenStreetMap extract {p}: {len(els)} camp features", file=sys.stderr)
+        els, ls = read_geojsonseq(p)
+        print(f"OpenStreetMap extract {p}: {len(els)} camp features, {len(ls)} public-land areas", file=sys.stderr)
         for e in els:
             elements[f"{e['type']}{e['id']}"] = e
+        lands += ls
     camps = parse_overpass({"elements": list(elements.values())})
-    print(f"OpenStreetMap: {len(camps)} drive-in dispersed/free primitive of {len(elements)}", file=sys.stderr)
-    return camps
+    index = LandIndex(lands)
+    kept, dropped = [], 0
+    for c in camps:
+        land = index.find(c["lat"], c["lng"]) if len(index) else None
+        if land:
+            c["land"] = land[:80]
+        # An unnamed spot only counts as dispersed camping when it sits on public land.
+        if c["tier"] == 3 and c["name"].startswith("Unnamed") and len(index) and not land:
+            dropped += 1
+            continue
+        kept.append(c)
+    print(f"OpenStreetMap: {len(kept)} drive-in dispersed/free primitive of {len(elements)} "
+          f"({dropped} unnamed sites off public land dropped)", file=sys.stderr)
+    return kept
+
+
+OSRM = "https://router.project-osrm.org"
+
+
+def road_check(camps: list[dict], max_m: dict[int, float], batch: int = 100) -> tuple[list[dict], str]:
+    """Distance from each camp to the nearest road a car can route on (OSRM snapping), dropping
+    camps that are too far to count as drive-in. Leaves camps unchecked if the router is down."""
+    checked = dropped = 0
+    out = []
+    for i in range(0, len(camps), batch):
+        chunk = camps[i:i + batch]
+        coords = ";".join(f"{c['lng']:.5f},{c['lat']:.5f}" for c in chunk)
+        url = f"{OSRM}/table/v1/driving/{coords}?destinations=0"
+        try:
+            data = json.loads(fetch(url, timeout=60, retries=2))
+            snaps = [w.get("distance") for w in data.get("sources", [])]
+            if len(snaps) != len(chunk):
+                raise ValueError("bad response")
+        except Exception as e:  # noqa: BLE001
+            print(f"road check batch {i}: {e}", file=sys.stderr)
+            out += chunk
+            continue
+        time.sleep(1.0)  # OSRM demo server: at most one request a second
+        for c, d in zip(chunk, snaps):
+            if d is None:
+                out.append(c)
+                continue
+            checked += 1
+            c["road"] = int(round(d))
+            if d > max_m.get(c["tier"], 1e9):
+                dropped += 1
+                continue
+            out.append(c)
+    note = f"road-checked {checked}, dropped {dropped} not drive-in"
+    print(note, file=sys.stderr)
+    return out, note
 
 
 def in_tile(c: dict, tile: str) -> bool:
@@ -564,6 +690,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", default="data")
     ap.add_argument("--probe", action="store_true", help="print remote schemas and exit")
+    ap.add_argument("--no-road-check", action="store_true", help="skip the OSRM drive-in check")
     ap.add_argument("--osm-geojsonseq", nargs="*", default=[],
                     help="camp features exported with osmium (Geofabrik extracts) instead of querying Overpass")
     ap.add_argument("--force", action="store_true", help="publish even if the list shrank by >20%%")
@@ -591,6 +718,9 @@ def main() -> int:
         if got:
             parts.append(f"{label}: {len(got)}")
         camps += got
+    if not args.no_road_check and camps:
+        camps, note = road_check(camps, {1: 1e9, 2: 3000, 3: 800})
+        parts.append(note)
     source = "; ".join(parts)
     print(f"Collected {len(camps)} ({source})", file=sys.stderr)
 

@@ -47,7 +47,9 @@ jobs:
           for region in us-northeast us-midwest us-south us-west; do
             pbf="$RUNNER_TEMP/osm/$region.osm.pbf"
             curl -fsSL --retry 3 -o "$pbf" "https://download.geofabrik.de/north-america/$region-latest.osm.pbf" || { echo "::warning::$region download failed"; continue; }
-            osmium tags-filter "$pbf" nwr/tourism=camp_site,camp_pitch -o "$RUNNER_TEMP/osm/$region-camps.osm.pbf" --overwrite
+            # Camp sites, plus protected-area boundaries to tell public land (where dispersed camping happens) apart.
+            osmium tags-filter "$pbf" nwr/tourism=camp_site,camp_pitch nwr/boundary=protected_area,national_park \
+              -o "$RUNNER_TEMP/osm/$region-camps.osm.pbf" --overwrite
             osmium export "$RUNNER_TEMP/osm/$region-camps.osm.pbf" -f geojsonseq -a type,id -o "$RUNNER_TEMP/osm/$region.geojsonseq" --overwrite
             rm -f "$pbf"
             echo "$region: $(wc -l < "$RUNNER_TEMP/osm/$region.geojsonseq") features"

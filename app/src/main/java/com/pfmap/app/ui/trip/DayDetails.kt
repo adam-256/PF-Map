@@ -128,7 +128,7 @@ fun DayDetails(vm: TripViewModel, trip: Trip, plan: Plan, day: PlanDay, onClose:
 
         // 4. Night
         if (camp != null) {
-            Step(Icons.Filled.Terrain, CampGreen, camp.name, listOf(camp.sourceLabel, camp.area).filter { it.isNotBlank() }.joinToString(" · "))
+            Step(Icons.Filled.Terrain, CampGreen, camp.name, listOf(camp.sourceLabel, camp.place).filter { it.isNotBlank() }.joinToString(" · "))
             CampFacts(camp, day)
             FlowRow(Modifier.padding(start = 30.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AssistChip(onClick = { mode = Mode.SWAP_CAMP }, label = { Text("Other camps") }, leadingIcon = { Icon(Icons.Filled.SwapHoriz, null, Modifier.size(16.dp)) })
@@ -181,6 +181,8 @@ private fun Step(icon: ImageVector, tint: Color, title: String, subtitle: String
 private fun CampFacts(camp: Camp, day: PlanDay) {
     val facts = buildList {
         if (day.stayedPut) add("Same camp as last night")
+        if (camp.land.isNotBlank() && camp.land != camp.area) add("On ${camp.land}")
+        if (camp.road > 150) add("About ${camp.road} m from the nearest paved or graded road; expect a dirt track")
         if (camp.season.isNotBlank()) add("Season: ${camp.season}")
         if (camp.note.isNotBlank()) add(camp.note)
         add(String.format(Locale.US, "%.5f, %.5f", camp.lat, camp.lng))
@@ -267,7 +269,7 @@ object Itinerary {
             clubs[d.gymId]?.let { appendLine("  Morning: ${it.name}, ${it.fullAddress}") }
             val c = d.campId?.let { camps[it] }
             if (c != null) {
-                appendLine("  Night: ${c.name}${if (c.area.isNotBlank()) " (${c.area})" else ""}" + if (d.stayedPut) " — same camp" else "")
+                appendLine("  Night: ${c.name}${if (c.place.isNotBlank()) " (${c.place})" else ""}" + if (d.stayedPut) " — same camp" else "")
                 appendLine(String.format(Locale.US, "    https://www.google.com/maps/search/?api=1&query=%.5f,%.5f", c.lat, c.lng))
             } else appendLine("  Arrive: ${trip.stops.last().name}")
         }

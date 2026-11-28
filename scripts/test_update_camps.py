@@ -1,6 +1,7 @@
 """Offline tests for update_camps.py (python3 -m unittest discover scripts)."""
 import os
 import sys
+import json
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -89,3 +90,42 @@ class SeasonTest(unittest.TestCase):
         self.assertEqual(u.norm_day("**April 15 - Nov 30"), "Apr 15")
         self.assertEqual(u.norm_day("."), "")
         self.assertEqual(u.season_text({"open_season_start": "01/01", "open_season_end": "12/31"}), "Year-round")
+
+
+class LandAndRoadTest(unittest.TestCase):
+    def _write(self, lines):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".geojsonseq", delete=False) as fh:
+            fh.write("\n".join(lines))
+        return fh.name
+
+    def test_unnamed_needs_public_land(self):
+        forest = ('\x1e{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-80,41],[-79,41],[-79,42],[-80,42],[-80,41]]]},'
+                  '"properties":{"@type":"relation","@id":1,"boundary":"protected_area","name":"Allegheny National Forest"}}')
+        inside = ('\x1e{"type":"Feature","geometry":{"type":"Point","coordinates":[-79.5,41.5]},'
+                  '"properties":{"@type":"node","@id":2,"tourism":"camp_site"}}')
+        town = ('\x1e{"type":"Feature","geometry":{"type":"Point","coordinates":[-81.5,41.45]},'
+                '"properties":{"@type":"node","@id":3,"tourism":"camp_site"}}')
+        named = ('\x1e{"type":"Feature","geometry":{"type":"Point","coordinates":[-81.4,41.45]},'
+                 '"properties":{"@type":"node","@id":4,"tourism":"camp_site","name":"FR 9 Dispersed Site"}}')
+        camps = u.from_osm_files([self._write([forest, inside, town, named])])
+        by_id = {c["id"]: c for c in camps}
+        self.assertIn("osm-n2", by_id)
+        self.assertEqual(by_id["osm-n2"]["land"], "Allegheny National Forest")
+        self.assertNotIn("osm-n3", by_id)  # unnamed and not on public land
+        self.assertIn("osm-n4", by_id)  # explicitly dispersed, kept anywhere
+
+    def test_road_check(self):
+        camps = [u.make_camp(f"c{i}", "x", 40 + i * 0.01, -80, tier, "osm") for i, tier in enumerate((3, 3, 1))]
+        orig = u.fetch
+        u.fetch = lambda url, **kw: json.dumps({"code": "Ok", "sources": [{"distance": 50}, {"distance": 2500}, {"distance": 9000}]}).encode()
+        orig_sleep = u.time.sleep
+        u.time.sleep = lambda s: None
+        try:
+            kept, note = u.road_check(camps, {1: 1e9, 2: 3000, 3: 800})
+        finally:
+            u.fetch = orig
+            u.time.sleep = orig_sleep
+        self.assertEqual([c["id"] for c in kept], ["c0", "c2"])
+        self.assertEqual(kept[0]["road"], 50)
+        self.assertIn("dropped 1", note)

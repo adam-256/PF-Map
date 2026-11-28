@@ -309,7 +309,7 @@ private fun DayRow(d: PlanDay, trip: Trip, vm: TripViewModel, selected: Boolean,
             val nightText = when {
                 camp == null -> "🏁 Arrive ${trip.stops.last().name}"
                 d.stayedPut -> "⛺ Same camp · ${camp.name}"
-                else -> "⛺ ${camp.name}" + if (camp.area.isNotBlank()) " · ${camp.area}" else ""
+                else -> "⛺ ${camp.name}" + if (camp.place.isNotBlank()) " · ${camp.place}" else ""
             }
             Text(nightText, style = MaterialTheme.typography.bodySmall, color = if (camp == null) MaterialTheme.colorScheme.onSurface else CampGreen,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)

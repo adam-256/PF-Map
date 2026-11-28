@@ -116,7 +116,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             if (b > cap * 1.05 && c.id != d.campId) continue
             val score = a + b + TIER_COST[c.tier.coerceIn(1, 3)]
             out += Alternative(
-                campId = c.id, title = c.name, subtitle = listOf(c.sourceLabel, c.area).filter { it.isNotBlank() }.joinToString(" · "),
+                campId = c.id, title = c.name, subtitle = listOf(c.sourceLabel, c.place).filter { it.isNotBlank() }.joinToString(" · "),
                 driveMin = a.roundToInt(), nextDriveMin = if (next != null) b.roundToInt() else -1,
                 deltaMin = if (curTotal < INF) (a + b - curTotal).roundToInt() else 0,
                 current = c.id == d.campId, tier = c.tier,
@@ -202,11 +202,15 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
         val stops = trip.stops
         val pad = 1.0 + rules.padPercent / 100.0
         val cap = rules.maxDriveMin.toDouble()
-        val capLimit = if (soft) cap * 1.6 else cap
+        val capLimit = if (soft) cap * 3 else cap
         val gymCap = rules.maxToGymMin.toDouble()
         val gymLimit = if (soft) max(gymCap * 2, 90.0) else gymCap
         val factor = times.factor
-        val m = rules.maxNightsPerCamp.coerceIn(1, 14)
+        val m = if (soft) 14 else rules.maxNightsPerCamp.coerceIn(1, 14)
+        val userMaxNights = rules.maxNightsPerCamp.coerceIn(1, 14)
+
+        /** Extra cost of a stay that makes streak index [s]+1 (0-based) exceed the user's limit. */
+        fun overstay(s: Int): Double = if (s + 2 > userMaxNights) 400.0 else 0.0
         val alpha: Double
         val movePen: Double
         val stayPen: Double
@@ -315,7 +319,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
         fun region(k: Int): BooleanArray = regions.getOrPut(k) {
             val s = stops[k]
             val mask = BooleanArray(n) { tPt(s.pos, LatLng(cLat[it], cLng[it]), 1) <= s.radiusMin }
-            if (soft && mask.none { it }) {
+            if (soft) {
                 (0 until n).sortedBy { fastMiles(s.lat, s.lng, cLat[it], cLng[it]) }.take(5).forEach { mask[it] = true }
             }
             mask
@@ -399,8 +403,9 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             val toV = ToPoint(vPos, 0)
             val tail = arrivalTail(v)
             if (tail == INF) return -1
+            // Days are counted against the real limit even when soft mode stretches it for the plan itself.
             fun canArriveFromCamp(a: Int): Boolean {
-                for (j in cGym[a].indices) if (cGymT[a][j] + toV.fromGym(cGym[a][j]) + tail <= capLimit) return true
+                for (j in cGym[a].indices) if (cGymT[a][j] + toV.fromGym(cGym[a][j]) + tail <= cap) return true
                 return false
             }
             val visited = BooleanArray(n)
@@ -410,9 +415,9 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             if (fromPoint) {
                 val p = stops[leg].pos
                 val gyms = gymsNear(p, 0, gymLimit / pad, trip.avoidGyms, GYMS_PER_CAMP).ifEmpty { gymsNear(p, 0, 300.0, trip.avoidGyms, 2) }
-                if (gyms.any { (g, t) -> t * pad + toV.fromGym(g) + tail <= capLimit }) return 1
+                if (gyms.any { (g, t) -> t * pad + toV.fromGym(g) + tail <= cap }) return 1
                 for (c in 0 until n) {
-                    val ok = gyms.any { (g, t) -> t * pad + tGC(g, c) <= capLimit }
+                    val ok = gyms.any { (g, t) -> t * pad + tGC(g, c) <= cap }
                     if (ok) { visited[c] = true; frontier.add(c) }
                 }
                 used = 1
@@ -422,11 +427,17 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                 used = 0
             }
             val nb = nbB!!
+            val nt = nbT!!
             while (frontier.size > 0 && used < 200) {
                 for (i in 0 until frontier.size) if (canArriveFromCamp(frontier[i])) return used + 1
                 val next = IntList()
                 for (i in 0 until frontier.size) {
-                    for (b in nb[frontier[i]]) if (!visited[b]) { visited[b] = true; next.add(b) }
+                    val a = frontier[i]
+                    val bs = nb[a]
+                    for (k in bs.indices) {
+                        val b = bs[k]
+                        if (!visited[b] && nt[a][k] <= cap) { visited[b] = true; next.add(b) }
+                    }
                 }
                 frontier = next
                 used++
@@ -446,7 +457,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                 if (f < 0) {
                     if (!soft) return null
                     val crow = Geo.miles(stops[i].pos, stops[i + 1].pos)
-                    minDays[i] = ceil(est(crow, 0) / cap).toInt().coerceAtLeast(1)
+                    minDays[i] = ceil(est(crow, 0) * 1.15 / cap).toInt().coerceAtLeast(1) + 1
                 } else minDays[i] = f
                 days[i] = minDays[i]
             }
@@ -507,11 +518,11 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
         }
 
         fun run(): Plan? {
-            if (n == 0) return null
+            if (n == 0) { lastTimings = "soft=$soft: no candidates"; return null }
             val t0 = System.nanoTime()
             buildNeighbours()
             val t1 = System.nanoTime()
-            val legDays = resolveLegDays() ?: return null
+            val legDays = resolveLegDays() ?: run { lastTimings = "soft=$soft cands=$n: a leg has no feasible path"; return null }
             val specs = buildSpecs(legDays)
             val dCount = specs.size
             val sCount = n * m
@@ -559,7 +570,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                             }
                         }
                     }
-                    if (best == INF) return null
+                    if (best == INF) { lastTimings = "soft=$soft cands=$n: can't reach the end"; return null }
                     break
                 }
 
@@ -597,7 +608,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                                 if (c == a) {
                                     for (s in 0 until m - 1) {
                                         val v = cur[a * m + s]
-                                        if (v < INF) relax(a * m + s + 1, v + dc + stayPen, a * m + s, g)
+                                        if (v < INF) relax(a * m + s + 1, v + dc + stayPen + overstay(s), a * m + s, g)
                                     }
                                 } else relax(c * m, bp + dc + movePen, a * m + bs, g)
                             }
@@ -610,7 +621,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                             val dc = dayCost(stayT[a]) + gymPen(cGymT[a][stayJ[a]]) + tierCost[a] + stayPen
                             for (s in 0 until m - 1) {
                                 val v = cur[a * m + s]
-                                if (v < INF) relax(a * m + s + 1, v + dc, a * m + s, cGym[a][stayJ[a]])
+                                if (v < INF) relax(a * m + s + 1, v + dc + overstay(s), a * m + s, cGym[a][stayJ[a]])
                             }
                         }
                         // move on
@@ -628,7 +639,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                         }
                     }
                 }
-                if (next.all { it == INF }) return null
+                if (next.all { it == INF }) { lastTimings = "soft=$soft cands=$n: stuck on day ${spec.day} (${spec.kind})"; return null }
                 par[di] = p
                 gymAt[di] = gAt
                 cur = next
@@ -760,6 +771,18 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             if (dr.camp != null) seasonWarning(dr.camp, days.last().date)?.let { problems += Problem(dr.day, Severity.WARN, "Night ${dr.day}: $it") }
             prev = dr.camp?.pos ?: prev
             prevCamp = dr.camp?.id
+        }
+        var runStart = 0
+        for (i in 1..days.size) {
+            val same = i < days.size && days[i].campId != null && days[i].campId == days[i - 1].campId
+            if (!same) {
+                val len = i - runStart
+                if (days[runStart].campId != null && len > trip.rules.maxNightsPerCamp) {
+                    problems += Problem(days[runStart].day, Severity.WARN,
+                        "Nights ${days[runStart].day}–${days[i - 1].day} are all at one camp, more than your limit of ${trip.rules.maxNightsPerCamp}.")
+                }
+                runStart = i
+            }
         }
         if (estimated > 0) {
             problems += Problem(0, Severity.INFO, "$estimated drive times are estimates until they're checked with the router.",
