@@ -24,6 +24,8 @@ class ClassifyOsmTest(unittest.TestCase):
             {"tourism": "camp_site", "name": "Lean-to #2", "fee": "no"},
             {"tourism": "camp_site", "fee": "yes", "name": "Pine Campground"},
             {"tourism": "camp_site", "name": "KOA"},  # fee unknown, not dispersed
+            {"tourism": "camp_site", "operator": "Acme RV"},  # unnamed but commercial
+            {"tourism": "camp_site", "toilets": "yes"},  # unnamed but has facilities
             {"tourism": "camp_site", "fee": "no", "access": "private"},
             {"tourism": "camp_site", "fee": "no", "shower": "yes", "power_supply": "yes"},
             {"tourism": "camp_site", "fee": "no", "group_only": "yes"},
@@ -31,12 +33,28 @@ class ClassifyOsmTest(unittest.TestCase):
         ):
             self.assertIsNone(u.classify_osm(tags), tags)
 
+    def test_unnamed_primitive(self):
+        self.assertEqual(u.classify_osm({"tourism": "camp_site"}), (3, "unnamed primitive"))
+        self.assertEqual(u.classify_osm({"tourism": "camp_site", "fire": "yes"}), (3, "unnamed primitive"))
+
+    def test_geojsonseq(self):
+        import tempfile
+        lines = [
+            '\x1e{"type":"Feature","geometry":{"type":"Point","coordinates":[-106.4,35.2]},"properties":{"@type":"node","@id":7,"tourism":"camp_site","name":"Dispersed"}}',
+            '\x1e{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-79,41],[-79.002,41],[-79.002,41.002],[-79,41]]]},"properties":{"@type":"way","@id":8,"tourism":"camp_site","fee":"no"}}',
+        ]
+        with tempfile.NamedTemporaryFile("w", suffix=".geojsonseq", delete=False) as fh:
+            fh.write("\n".join(lines))
+        camps = u.from_osm_files([fh.name])
+        self.assertEqual(sorted(c["id"] for c in camps), ["osm-n7", "osm-w8"])
+
     def test_parse_overpass(self):
         camps = u.parse_overpass({"elements": [
             {"type": "node", "id": 1, "lat": 35.2, "lon": -106.4, "tags": {"tourism": "camp_site", "name": "Dispersed camping"}},
             {"type": "way", "id": 2, "center": {"lat": 41.6, "lon": -79.0}, "tags": {"tourism": "camp_site", "fee": "no"}},
             {"type": "node", "id": 3, "lat": 61.2, "lon": -149.9, "tags": {"tourism": "camp_site", "informal": "yes"}},  # Alaska
             {"type": "node", "id": 4, "lat": 40.0, "lon": -80.0, "tags": {"tourism": "camp_site", "fee": "yes"}},
+            {"type": "node", "id": 5, "lat": 40.0, "lon": -80.0, "tags": {"tourism": "camp_site", "name": "Pine Campground"}},
         ]})
         self.assertEqual([c["id"] for c in camps], ["osm-n1", "osm-w2"])
         self.assertEqual(camps[1]["name"], "Free primitive campsite")

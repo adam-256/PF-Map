@@ -37,8 +37,30 @@ jobs:
         timeout-minutes: 8
         run: python scripts/update_camps.py --probe
 
+      - name: Extract OpenStreetMap camp sites (Geofabrik + osmium)
+        # Regional extracts are far more reliable than a nationwide Overpass query.
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          sudo apt-get install -y -qq osmium-tool >/dev/null
+          mkdir -p "$RUNNER_TEMP/osm"
+          for region in us-northeast us-midwest us-south us-west; do
+            pbf="$RUNNER_TEMP/osm/$region.osm.pbf"
+            curl -fsSL --retry 3 -o "$pbf" "https://download.geofabrik.de/north-america/$region-latest.osm.pbf" || { echo "::warning::$region download failed"; continue; }
+            osmium tags-filter "$pbf" nwr/tourism=camp_site,camp_pitch -o "$RUNNER_TEMP/osm/$region-camps.osm.pbf" --overwrite
+            osmium export "$RUNNER_TEMP/osm/$region-camps.osm.pbf" -f geojsonseq -a type,id -o "$RUNNER_TEMP/osm/$region.geojsonseq" --overwrite
+            rm -f "$pbf"
+            echo "$region: $(wc -l < "$RUNNER_TEMP/osm/$region.geojsonseq") features"
+          done
+
       - name: Fetch camp list
-        run: python scripts/update_camps.py --out-dir data
+        run: |
+          files=$(ls "$RUNNER_TEMP"/osm/*.geojsonseq 2>/dev/null || true)
+          if [ -n "$files" ]; then
+            python scripts/update_camps.py --out-dir data --osm-geojsonseq $files
+          else
+            python scripts/update_camps.py --out-dir data
+          fi
 
       - name: Summary
         run: |

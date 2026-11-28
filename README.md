@@ -14,6 +14,7 @@ An Android app that shows every Planet Fitness club in the U.S. on one interacti
   - **Navigate with another app…** opens Android's app picker, which lists Waze, OsmAnd, Organic Maps, HERE and any other installed navigation app.
 - **Search.** You can search by city, state (code or full name), ZIP or street. Results are sorted nearest-first once your location is known.
 - **My location and nearest club.** One button centers the map on you, and a second jumps straight to the closest club.
+- **Trip planner.** Plans a multi-week road trip in which every morning starts at a Planet Fitness and every night ends at a drive-in dispersed camp, within a daily driving limit, and lets you change any part of it. See [Trip planner](#trip-planner).
 - **Club list updates on every startup.** The app shows its saved list right away, then downloads a small manifest of about 200 bytes. It fetches the full list only when the content hash has changed, and then tells you how many clubs were added or removed. Offline, it keeps using the saved list.
 
 ## Trip planner
@@ -92,6 +93,7 @@ You need JDK 17 or newer and the Android SDK (platform 36):
 ```bash
 ./gradlew testDebugUnitTest assembleRelease      # → app/build/outputs/apk/release/app-release.apk
 python3 scripts/update_clubs.py --out-dir data   # refresh the bundled club list
+python3 scripts/update_camps.py --out-dir data   # refresh the bundled camp list
 python3 -m unittest discover -s scripts          # data-script tests
 ```
 

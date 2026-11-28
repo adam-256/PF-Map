@@ -68,7 +68,7 @@ def us_tiles(lat_step: float = 6.5, lng_step: float = 7.5) -> list[str]:
 # Contiguous U.S. (the planner is a road-trip tool).
 LAT_RANGE = (24.0, 49.6)
 LNG_RANGE = (-125.0, -66.5)
-MIN_CAMPS = 2000
+MIN_CAMPS = 1000
 
 # ---------------------------------------------------------------------------- helpers
 
@@ -359,9 +359,18 @@ def classify_osm(tags: dict) -> tuple[int, str] | None:
     if explicit:
         return 2, "dispersed"
     developed = any(low.get(k) == "yes" for k in ("power_supply", "shower", "sanitary_dump_station", "internet_access"))
+    if developed or low.get("camp_site", "") in ("standard", "serviced", "deluxe"):
+        return None
     free = fee == "no" or low.get("charge") in ("0", "none", "free")
-    if free and not developed and (low.get("camp_site", "") in ("basic", "") or PUBLIC_LAND.search(text)):
+    if free and (low.get("camp_site", "") in ("basic", "") or PUBLIC_LAND.search(text)):
         return 3, "free primitive"
+    # An unnamed, unpriced spot with no facilities, no operator and no booking details is how
+    # OpenStreetMap mappers usually record a roadside dispersed site.
+    commercial = any(t.get(k) for k in ("operator", "brand", "website", "contact:website", "phone", "contact:phone",
+                                         "reservation", "opening_hours", "addr:street", "capacity"))
+    facilities = any(low.get(k) in ("yes", "designated") for k in ("toilets", "drinking_water", "power_supply", "shower"))
+    if not t.get("name") and not fee and not commercial and not facilities:
+        return 3, "unnamed primitive"
     return None
 
 
@@ -379,7 +388,8 @@ def parse_overpass(data: dict) -> list[dict]:
         if not cls:
             continue
         tier, why = cls
-        name = clean(tags.get("name")) or ("Dispersed campsite" if tier == 2 else "Free primitive campsite")
+        name = clean(tags.get("name")) or {"dispersed": "Dispersed campsite", "free primitive": "Free primitive campsite"}.get(
+            why, "Unnamed primitive campsite")
         area = clean(tags.get("operator") or tags.get("owner") or "")
         url = clean(tags.get("website") or tags.get("contact:website") or "")
         notes = []
@@ -397,6 +407,53 @@ def parse_overpass(data: dict) -> list[dict]:
     return camps
 
 
+def read_geojsonseq(path: str) -> list[dict]:
+    """Overpass-shaped elements from `osmium export -f geojsonseq -a type,id` output."""
+    out = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip().lstrip("\x1e")
+            if not line:
+                continue
+            try:
+                f = json.loads(line)
+            except ValueError:
+                continue
+            props = f.get("properties") or {}
+            g = f.get("geometry") or {}
+            pts: list = []
+
+            def walk(c):
+                if c and isinstance(c[0], (int, float)):
+                    pts.append(c)
+                else:
+                    for x in c or []:
+                        walk(x)
+            walk(g.get("coordinates"))
+            if not pts:
+                continue
+            lng = sum(p[0] for p in pts) / len(pts)
+            lat = sum(p[1] for p in pts) / len(pts)
+            typ = str(props.pop("@type", "node"))
+            oid = props.pop("@id", None)
+            if oid is None:
+                continue
+            out.append({"type": typ, "id": int(oid), "lat": lat, "lon": lng, "tags": props})
+    return out
+
+
+def from_osm_files(paths: list[str]) -> list[dict]:
+    elements: dict[str, dict] = {}
+    for p in paths:
+        els = read_geojsonseq(p)
+        print(f"OpenStreetMap extract {p}: {len(els)} camp features", file=sys.stderr)
+        for e in els:
+            elements[f"{e['type']}{e['id']}"] = e
+    camps = parse_overpass({"elements": list(elements.values())})
+    print(f"OpenStreetMap: {len(camps)} drive-in dispersed/free primitive of {len(elements)}", file=sys.stderr)
+    return camps
+
+
 def in_tile(c: dict, tile: str) -> bool:
     s_, w, n, e = map(float, tile.split(","))
     return s_ <= c["lat"] < n and w <= c["lng"] < e
@@ -409,6 +466,9 @@ def from_osm(previous: list[dict] | None = None, deadline_s: float = 1800) -> li
     elements: dict[str, dict] = {}
     failed: list[str] = []
     for tile in us_tiles():
+        if time.time() - t0 > deadline_s:
+            failed.append(tile)
+            continue
         body = urllib.parse.urlencode({"data": OVERPASS_QUERY.replace("{bbox}", tile)}).encode()
         got = None
         for attempt in range(2):
@@ -416,14 +476,14 @@ def from_osm(previous: list[dict] | None = None, deadline_s: float = 1800) -> li
                 if time.time() - t0 > deadline_s:
                     break
                 try:
-                    data = json.loads(fetch(url, data=body, timeout=300, retries=1))
+                    data = json.loads(fetch(url, data=body, timeout=200, retries=1))
                     if "remark" in data and "error" in str(data.get("remark", "")).lower():
                         raise RuntimeError(data["remark"][:200])
                     got = data
                     break
                 except Exception as e:  # noqa: BLE001
                     print(f"Overpass {url} tile {tile} attempt {attempt + 1}: {e}", file=sys.stderr)
-            if got is not None:
+            if got is not None or time.time() - t0 > deadline_s:
                 break
             time.sleep(15)
         if got is None:
@@ -492,17 +552,20 @@ def probe() -> None:
                             print(f"   {f}: {e}")
         except Exception as e:  # noqa: BLE001
             print(f"{service}: {e}")
-    try:
-        info = fetch_json(BLM_REC, {"f": "json"})
-        print("\n== BLM recreation services:", [s.get("name") for s in info.get("services", [])])
-    except Exception as e:  # noqa: BLE001
-        print(f"BLM: {e}")
+    for d in ("https://apps.fs.usda.gov/arcx/rest/services/EDW", BLM_REC):
+        try:
+            info = fetch_json(d, {"f": "json"})
+            print(f"\n== {d}:", [s.get("name") for s in info.get("services", [])])
+        except Exception as e:  # noqa: BLE001
+            print(f"{d}: {e}")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", default="data")
     ap.add_argument("--probe", action="store_true", help="print remote schemas and exit")
+    ap.add_argument("--osm-geojsonseq", nargs="*", default=[],
+                    help="camp features exported with osmium (Geofabrik extracts) instead of querying Overpass")
     ap.add_argument("--force", action="store_true", help="publish even if the list shrank by >20%%")
     args = ap.parse_args()
     if args.probe:
@@ -518,7 +581,8 @@ def main() -> int:
     parts, camps = [], []
     for label, fn in (("USFS dispersed camping areas", from_usfs_recreation),
                       ("USFS MVUM dispersed-camping roads", from_usfs_mvum),
-                      ("OpenStreetMap (ODbL)", lambda: from_osm(prev_camps))):
+                      ("OpenStreetMap (ODbL)", lambda: from_osm_files(args.osm_geojsonseq) if args.osm_geojsonseq
+                       else from_osm(prev_camps))):
         try:
             got = fn()
         except Exception as e:  # noqa: BLE001

@@ -149,6 +149,16 @@ class PlannerTest {
         assertEquals("2028-02-29", Dates.plusDays("2028-02-28", 1))
         assertEquals("Sat May 1", Dates.short("2027-05-01"))
         assertEquals(5, Dates.month("2027-05-01"))
+        assertEquals("2026-12-05", DefaultTrip.nextSaturday("2026-11-28")) // a Saturday -> the next one
+        assertEquals("2026-12-05", DefaultTrip.nextSaturday("2026-12-01"))
+    }
+
+    @Test fun seasonWarnings() {
+        val c = Camp("x", "X", 0.0, 0.0, season = "May 15 – Oct 15")
+        assertTrue(Planner.seasonWarning(c, "2026-12-10") != null)
+        assertEquals(null, Planner.seasonWarning(c, "2027-06-10"))
+        assertEquals(null, Planner.seasonWarning(c.copy(season = "Year-round"), "2026-12-10"))
+        assertEquals(null, Planner.seasonWarning(c.copy(season = "Nov 1 – Mar 31"), "2026-12-10"))
     }
 
     @Test fun splitByDistanceMatchesLegs() {
