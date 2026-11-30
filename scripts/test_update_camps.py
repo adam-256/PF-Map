@@ -87,6 +87,17 @@ class CampingBannedTest(unittest.TestCase):
         self.assertFalse(u.camping_banned(""))
 
 
+class StateSourcesTest(unittest.TestCase):
+    def test_coded_values_resolve_labels(self):
+        info = {"fields": [{"name": "TYPE", "domain": {"codedValues": [{"code": 1, "name": "Motorized"}, {"code": 2, "name": "Primitive"}]}}]}
+        self.assertEqual(u.coded_values(info, "TYPE"), {"1": "Motorized", "2": "Primitive"})
+        self.assertEqual(u.coded_values(info, "OTHER"), {})
+
+    def test_state_sites_have_tight_road_limits(self):
+        self.assertLessEqual(u.STATE_SITE_MAX_M["ny-dec"], 300)
+
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -733,6 +733,96 @@ def in_developed(c: dict, grid) -> bool:
     return neighbours >= 2
 
 
+# ---------------------------------------------------------------------------- state agencies
+
+PA_DCNR_CAMPING = "https://gis.dcnr.pa.gov/agsprod/rest/services/BOF/Camping/MapServer"
+NY_DEC_PRIMITIVE = "https://gisservices.dec.ny.gov/arcgis/rest/services/dil/dil_land_assets_prm_cmp/MapServer"
+PA_PERMIT_NOTE = ("Designated drive-in site in a Pennsylvania state forest. Motorized camping needs a state forest "
+                  "camping permit from DCNR; check the district's rules before you go.")
+
+
+def coded_values(info: dict, field: str) -> dict:
+    """code -> label for a field with a coded-value domain (ArcGIS returns the codes)."""
+    for f in info.get("fields") or []:
+        if f.get("name") == field:
+            dom = f.get("domain") or {}
+            return {str(c.get("code")): str(c.get("name")) for c in dom.get("codedValues") or []}
+    return {}
+
+
+def point_layers(service: str) -> list[str]:
+    out = []
+    for layer in arcgis_layers(service):
+        url = f"{service}/{layer['id']}"
+        _, info = arcgis_fields(url)
+        if info.get("geometryType") == "esriGeometryPoint":
+            out.append(url)
+    return out
+
+
+def from_pa_dcnr() -> list[dict]:
+    """Pennsylvania state forest designated campsites of type Motorized: official drive-in sites."""
+    camps: list[dict] = []
+    for url in point_layers(PA_DCNR_CAMPING):
+        fields, info = arcgis_fields(url)
+        upper = {f.upper(): f for f in fields}
+        typ = next((upper[f] for f in ("TYPE", "SITE_TYPE", "CAMP_TYPE", "CAMPTYPE", "CAMPSITE_TYPE") if f in upper), None)
+        if not typ:
+            continue
+        labels = coded_values(info, typ)
+        feats = arcgis_query_all(url, "1=1")
+        kept = 0
+        for f in feats:
+            a = f.get("attributes") or {}
+            raw = str(a.get(typ, ""))
+            if "motor" not in labels.get(raw, raw).lower():
+                continue
+            p = point_of(f, a)
+            if not p:
+                continue
+            forest = title(pick(a, "FOREST", "FOREST_NAME", "SF_NAME", "DISTRICT_NAME", "DISTRICT"))
+            if forest and "forest" not in forest.lower():
+                forest += " State Forest"
+            num = pick(a, "SITE_NUM", "SITE_NUMBER", "SITE_NO", "SITE", "NUMBER", "OBJECTID")
+            name = title(pick(a, "SITE_NAME", "NAME", "CAMPSITE", "LOCATION")) or f"Motorized campsite {num}".strip()
+            c = make_camp(f"pa-{pick(a, 'OBJECTID') or num}", name, p[0], p[1], 1, "pa-sf", forest,
+                          "https://www.dcnr.pa.gov/StateForests/ThingsToDo/Camping/Pages/default.aspx", "", PA_PERMIT_NOTE)
+            if c:
+                c["land"] = forest
+                camps.append(c)
+                kept += 1
+        print(f"PA DCNR {url}: {kept} motorized of {len(feats)} designated campsites", file=sys.stderr)
+    return camps
+
+
+def from_ny_dec() -> list[dict]:
+    """New York DEC primitive campsites; the road check keeps only the ones you can drive to."""
+    camps: list[dict] = []
+    for url in point_layers(NY_DEC_PRIMITIVE):
+        feats = arcgis_query_all(url, "1=1")
+        for f in feats:
+            a = f.get("attributes") or {}
+            p = point_of(f, a)
+            if not p:
+                continue
+            unit = title(pick(a, "UNIT_NAME", "UNIT", "FACILITY", "STATE_LAND", "LAND_NAME", "PROPERTY", "ASSET_UNIT"))
+            name = title(pick(a, "ASSET_NAME", "SITE_NAME", "NAME", "FEATURE_NAME", "LABEL")) or "Primitive campsite"
+            if NOT_CAMPING.search(name) or re.search(r"lean[- ]?to|shelter", name, re.I):
+                continue
+            c = make_camp(f"ny-{pick(a, 'OBJECTID', 'ASSET_ID', 'ID')}", name, p[0], p[1], 2, "ny-dec", unit,
+                          "https://dec.ny.gov/things-to-do/camping-primitive", "",
+                          "NYS DEC designated primitive site: free, no permit for up to 3 nights; look for the yellow 'Camp Here' disk.")
+            if c:
+                c["land"] = unit
+                camps.append(c)
+        print(f"NY DEC {url}: {len(feats)} primitive campsites", file=sys.stderr)
+    return camps
+
+
+# A designated roadside site sits next to the road; anything farther is a walk-in site.
+STATE_SITE_MAX_M = {"ny-dec": 200, "pa-sf": 1500}
+
+
 OSRM = "https://router.project-osrm.org"
 # Spots on a designated dirt road: the road itself is the way in, so allow a longer stretch of it.
 ROUTE_SPOT_MAX_M = 5000
@@ -763,7 +853,8 @@ def road_check(camps: list[dict], max_m: dict[int, float], batch: int = 100) -> 
                 continue
             checked += 1
             c["road"] = int(round(d))
-            limit = ROUTE_SPOT_MAX_M if c.get("src") in ("blm", "fs-road") else max_m.get(c["tier"], 1e9)
+            limit = (ROUTE_SPOT_MAX_M if c.get("src") in ("blm", "fs-road")
+                     else STATE_SITE_MAX_M.get(c.get("src"), max_m.get(c["tier"], 1e9)))
             if d > limit:
                 dropped += 1
                 continue
@@ -853,7 +944,8 @@ def build(camps: list[dict], source: str) -> tuple[dict, dict]:
 
 
 def probe() -> None:
-    for service in (FS_MVUM, f"{BLM_REC}/BLM_Natl_Recs_pts/MapServer", f"{BLM_REC}/BLM_Natl_Recreation_Sites_Facilities/MapServer"):
+    for service in (FS_MVUM, f"{BLM_REC}/BLM_Natl_Recs_pts/MapServer", f"{BLM_REC}/BLM_Natl_Recreation_Sites_Facilities/MapServer",
+                    PA_DCNR_CAMPING, NY_DEC_PRIMITIVE):
         try:
             for layer in arcgis_layers(service):
                 url = f"{service}/{layer['id']}"
@@ -903,6 +995,8 @@ def main() -> int:
     for label, fn in (("USFS dispersed camping areas", from_usfs_recreation),
                       ("BLM designated roads", lambda: from_blm_routes(clubs)),
                       ("USFS passenger-car roads (MVUM)", lambda: from_usfs_mvum(clubs)),
+                      ("PA state forest motorized sites (DCNR)", from_pa_dcnr),
+                      ("NY DEC roadside primitive sites", from_ny_dec),
                       ("OpenStreetMap (ODbL)", lambda: from_osm_files(args.osm_geojsonseq, prev_camps) if args.osm_geojsonseq
                        else from_osm(prev_camps))):
         try:

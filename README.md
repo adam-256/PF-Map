@@ -80,7 +80,12 @@ It first plans with distance-based estimates. It then sends every drive in the p
    Public land means national forests, grasslands, BLM land, state forests and wildlife areas, taken from OSM protected-area boundaries. Hike-in, boat-in, backcountry, private, group-only, reservation-only and paid sites are dropped.
 3. **BLM designated roads** (public domain). From BLM's Ground Transportation Linear Features data, the roads each field office's travel management plan designates for public motorized use, on routes entirely on BLM land and rated for 2WD/4WD-low (or unrated). The script places a spot about every 3 km along each road, keeps one per ~10 km area, and only those within reach of a Planet Fitness. BLM allows dispersed camping on most of its land for up to 14 days, usually within about 300 ft of a designated route. Tier 3.
 4. **National forest roads open to passenger cars** (public domain). From the national Motor Vehicle Use Map data, Forest Service roads at maintenance level 3+ (suitable for cars), sampled the same way. Most forests allow dispersed camping along them unless posted. The national data doesn't include each forest's camping-corridor markings, so the app tells you to check that forest's MVUM. Tier 3.
-5. **Drive-in check.** Each site is snapped to the nearest road a car can route on with OSRM. Tier-3 sites more than 800 m from such a road, and tier-2 sites more than 3 km away, are dropped. Spots on BLM and forest roads may sit up to 5 km down their own dirt road. The app shows the distance when the last stretch is likely a dirt track.
+5. **State agencies** (public data):
+   - **Pennsylvania DCNR**: the state forests' designated *motorized* campsites, which are official drive-in sites (tier 1). A state forest camping permit is required.
+   - **New York DEC**: primitive campsites on state land, kept only when they sit within 200 m of a drivable road (tier 2). Stays of up to 3 nights need no permit.
+
+   Pennsylvania's State Game Lands are excluded, since camping is banned there.
+6. **Drive-in check.** Each site is snapped to the nearest road a car can route on with OSRM. Tier-3 sites more than 800 m from such a road, and tier-2 sites more than 3 km away, are dropped. Spots on BLM and forest roads may sit up to 5 km down their own dirt road. The app shows the distance when the last stretch is likely a dirt track.
 
 The workflow **Plan default trip** plans the default trip in CI against the current data, checks every drive with the router, and commits [`data/default-trip.json`](data/default-trip.json). The app seeds its route cache from that file, so the first plan opens with real drive times.
 

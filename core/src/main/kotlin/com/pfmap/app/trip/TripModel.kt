@@ -30,6 +30,8 @@ data class Camp(
             "blm" -> "BLM land along a designated road"
             "fs-road" -> "National forest road open to cars (MVUM)"
             "mine" -> "Your imported spot"
+            "pa-sf" -> "PA state forest motorized campsite (permit)"
+            "ny-dec" -> "NYS DEC roadside primitive campsite"
             else -> when {
                 tier <= 2 -> "Dispersed site (OpenStreetMap)"
                 name.startsWith("Unnamed") -> "Primitive spot on public land (OpenStreetMap)"
