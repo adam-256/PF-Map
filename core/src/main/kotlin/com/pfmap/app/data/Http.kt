@@ -11,12 +11,15 @@ object Http {
     @Volatile var userAgent = "CloudWandering/1.0 (+https://github.com/adam-256/pf-map)"
 
     fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 20_000): String =
+        request("GET", url, null, headers, timeoutMs).toString(Charsets.UTF_8)
+
+    fun getBytes(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 20_000): ByteArray =
         request("GET", url, null, headers, timeoutMs)
 
     fun post(url: String, body: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 20_000): String =
-        request("POST", url, body, mapOf("Content-Type" to "application/json") + headers, timeoutMs)
+        request("POST", url, body, mapOf("Content-Type" to "application/json") + headers, timeoutMs).toString(Charsets.UTF_8)
 
-    private fun request(method: String, url: String, body: String?, headers: Map<String, String>, timeoutMs: Int): String {
+    private fun request(method: String, url: String, body: String?, headers: Map<String, String>, timeoutMs: Int): ByteArray {
         var target = url
         repeat(5) { // follow redirects manually so https->https cross-host hops (GitHub release assets) work
             val conn = (URL(target).openConnection() as HttpURLConnection).apply {
@@ -43,7 +46,7 @@ object Http {
                     val err = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                     throw HttpException(code, err)
                 }
-                return conn.inputStream.bufferedReader().use { it.readText() }
+                return conn.inputStream.use { it.readBytes() }
             } finally {
                 conn.disconnect()
             }

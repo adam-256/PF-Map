@@ -1,0 +1,790 @@
+package com.pfmap.app.wander
+
+import com.pfmap.app.data.Club
+import com.pfmap.app.trip.Camp
+import com.pfmap.app.trip.Dates
+import com.pfmap.app.trip.DriveTimes
+import com.pfmap.app.trip.Geo
+import com.pfmap.app.trip.LatLng
+import com.pfmap.app.trip.Leg
+import com.pfmap.app.trip.LegMode
+import com.pfmap.app.trip.Pace
+import com.pfmap.app.trip.Plan
+import com.pfmap.app.trip.Planner
+import com.pfmap.app.trip.Rules
+import com.pfmap.app.trip.Stop
+import com.pfmap.app.trip.Trip
+import com.pfmap.app.trip.TripData
+import kotlinx.serialization.Serializable
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+// ---------------------------------------------------------------- output
+
+@Serializable
+data class Visit(
+    val placeId: String,
+    val name: String,
+    val kind: String,
+    val why: String,
+    val lat: Double,
+    val lng: Double,
+    val minutes: Int,
+    val mapUrl: String,
+    val image: String = "",
+)
+
+@Serializable
+data class CampRef(val id: String, val name: String, val lat: Double, val lng: Double, val source: String, val land: String = "", val note: String = "", val url: String = "")
+
+@Serializable
+data class GymRef(val id: String, val name: String, val address: String, val lat: Double, val lng: Double, val hours: String = "", val phone: String = "")
+
+/** One timed calendar entry. Local times are for reading; the UTC millis are for calendars. */
+@Serializable
+data class Event(
+    val date: String,
+    val start: String,
+    val end: String,
+    val startUtc: Long,
+    val endUtc: Long,
+    /** outing, shower, work, drive, camp, break */
+    val kind: String,
+    val title: String,
+    val place: String = "",
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val url: String = "",
+    val notes: String = "",
+)
+
+@Serializable
+data class WanderDay(
+    val day: Int,
+    val date: String,
+    val weekday: String,
+    val timeZone: String,
+    /** travel, recreation, linger, final */
+    val mode: String,
+    val area: String,
+    val sun: SunDay,
+    val outings: List<Visit>,
+    val gym: GymRef?,
+    val showered: String,
+    val workMin: Int,
+    val driveMin: Int,
+    val camp: CampRef?,
+    val events: List<Event>,
+    val notes: List<String>,
+)
+
+@Serializable
+data class AreaSummary(val name: String, val lat: Double, val lng: Double, val score: Double, val goodPlaces: Int, val top: List<String>)
+
+@Serializable
+data class Composition(
+    val title: String,
+    val summary: String,
+    /** The choice made (e.g. which recreation block) and why. */
+    val choice: String,
+    /** Other options considered, one line each, so the person can pick differently. */
+    val alternatives: List<String>,
+    val days: List<WanderDay>,
+    val problems: List<String>,
+    val areas: List<AreaSummary>,
+    /** The underlying trip, editable in the app or with plan_trip. */
+    val trip: Trip,
+    val sources: List<String>,
+)
+
+// ---------------------------------------------------------------- composer
+
+/**
+ * Intent -> route. The deterministic layer: every place, camp and club in the result came from a
+ * catalog; the composer only chooses among them and times the day.
+ *
+ * 1. Rank places along the line of travel by taste, and cluster the good ones into morning areas.
+ * 2. Choose where to wake each day (a dynamic program over days × areas), scoring the walks each
+ *    morning can hold, keeping drives under the limit, visiting every must-see, and trying each
+ *    allowed recreation block against moving on.
+ * 3. Hand the area sequence to the trip planner, which picks legal camps and a club each morning.
+ * 4. Time every day around daylight, the shower rule and the work hours.
+ */
+class Composer(
+    private val data: TripData,
+    private val times: DriveTimes,
+    private val catalog: PlaceCatalog,
+    private val weather: ((LatLng, String) -> DayWeather?)? = null,
+    /** How to plan the trip: plain estimates by default; the agent passes a router-verified planner. */
+    private val planWith: ((Trip) -> Plan)? = null,
+) {
+    private val pad = 1.10
+
+    private class Area(
+        val idx: Int,
+        val center: LatLng,
+        val name: String,
+        /** Within ~15 km: one morning's reach. */
+        val near: List<ScoredPlace>,
+        /** Within ~35 km: a whole day's reach. */
+        val wide: List<ScoredPlace>,
+        val t: Double,
+        val isStart: Boolean = false,
+        val isEnd: Boolean = false,
+    ) {
+        val good: Int get() = wide.count { it.score >= 0.45 }
+    }
+
+    private data class Option(
+        val label: String,
+        val recDays: Set<Int>,
+        val block: RecBlock?,
+        val runs: List<Pair<Int, Int>>, // (first day, area idx)
+        val finalArea: Int,
+        val value: Double,
+        val missing: List<String>,
+    )
+
+    fun compose(intentIn: Intent): Composition {
+        val intent = intentIn.copy(days = intentIn.days.coerceIn(1, 30))
+        val problems = ArrayList<String>()
+        val start = LatLng(intent.start.lat, intent.start.lng)
+        val end = intent.end?.let { LatLng(it.lat, it.lng) } ?: syntheticEnd(start, intent)
+        val endName = intent.end?.name ?: "${(Geo.miles(start, end)).roundToInt()} mi ${intent.heading.ifBlank { "on" }}"
+
+        // ---- must-see places, so the corridor bends through them
+        val avoid = intent.avoid.map { it.lowercase() }.toSet()
+        val anchors = ArrayList<Place>()
+        for (m in intent.mustSee) {
+            val p = resolve(m, start, end) ?: run { problems += "Couldn't find \"$m\" in the places catalog; left it out."; null } ?: continue
+            if (anchors.none { it.id == p.id }) anchors += p
+        }
+        val axis = listOf(start, end)
+        val ordered = anchors.sortedBy { project(it.pos, axis).first }
+        val path = listOf(start) + ordered.map { it.pos } + listOf(end)
+
+        // ---- places along the way, ranked by taste
+        val raw = try {
+            catalog.along(path, intent.corridorKm)
+        } catch (e: Exception) {
+            problems += "Places lookup failed (${e.message}); planned without outings."
+            emptyList()
+        }
+        val all = (raw + anchors).distinctBy { it.id }
+            .filter { it.id.lowercase() !in avoid && it.name.lowercase() !in avoid }
+        val ranked = Ranking.rank(all, intent.taste).filter { it.score >= 0.2 || anchors.any { a -> a.id == it.place.id } }
+        if (ranked.isEmpty()) problems += "No places matching this taste along the way" +
+            (if (raw.isEmpty()) " (the catalog has nothing here yet)." else ".")
+
+        // ---- areas
+        val areas = buildAreas(ranked.take(600), path, start, end, anchors, intent)
+        val anchorArea = anchors.mapNotNull { a -> areas.firstOrNull { ar -> ar.near.any { it.place.id == a.id } }?.idx }.distinct()
+
+        // ---- options: moving every day, and each recreation block that fits the dates
+        val options = ArrayList<Option>()
+        solve(areas, intent, emptySet(), null, anchorArea, "Move on every day")?.let { options += it }
+        for (b in intent.recBlocks) for (days in blockOccurrences(b, intent)) {
+            val label = "Recreation ${days.joinToString("–") { Weekdays.short(dateOf(intent, it)).lowercase().replaceFirstChar { c -> c.uppercase() } }}"
+            solve(areas, intent, days.toSet(), b, anchorArea, label)?.let { options += it }
+        }
+        if (options.isEmpty()) {
+            problems += "No drivable sequence of areas fits ${Planner.fmtMin(intent.maxDriveMin)}/day; planning a direct route."
+        }
+        val best = options.maxByOrNull { it.value }
+        val alternatives = options.filter { it !== best }.sortedByDescending { it.value }
+            .map { "${it.label}: score ${"%.2f".format(it.value)}" + (best?.let { b -> " (vs ${"%.2f".format(b.value)})" } ?: "") }
+
+        // ---- the planner places camps and clubs
+        val runs = best?.runs ?: listOf(1 to 0)
+        val finalArea = best?.finalArea ?: areas.last().idx
+        val trip = toTrip(intent, areas, runs, finalArea, start, end, endName)
+        val plan = planWith?.invoke(trip) ?: Planner(data, times).plan(trip)
+        plan.problems.forEach { p -> if (p.day <= intent.days) problems += (if (p.day > 0) "Day ${p.day}: " else "") + p.message }
+
+        // ---- the days
+        val recDays = best?.recDays.orEmpty()
+        val mornings = morningAreas(runs, intent.days)
+        val days = schedule(intent, areas, mornings, finalArea, recDays, best?.block, plan, problems)
+
+        val summary = buildString {
+            append("${intent.title}: ${intent.days} days from ${intent.start.name} toward $endName, starting ${Weekdays.long(intent.startDate)} ${Dates.short(intent.startDate)}.\n")
+            for (d in days) {
+                append("Day ${d.day} ${d.weekday} ${Dates.short(d.date)} · ${d.mode} · ${d.area}")
+                if (d.outings.isNotEmpty()) append(" · walks: ${d.outings.joinToString(", ") { it.name }}")
+                if (d.workMin > 0) append(" · work ${Planner.fmtMin(d.workMin)}")
+                append(" · drive ${Planner.fmtMin(d.driveMin)}")
+                d.camp?.let { append(" · camp: ${it.name}") }
+                append('\n')
+            }
+        }
+        val choice = best?.let {
+            if (it.block == null) "Moving on each day scored best" + (if (intent.recBlocks.isNotEmpty()) " (no area was rich enough to give up whole days to)." else ".")
+            else "${it.label} around ${areas[it.runs.first { r -> r.first <= it.recDays.min() && it.recDays.min() < (it.runs.firstOrNull { n -> n.first > r.first }?.first ?: Int.MAX_VALUE) }.second].name}: the area has enough to fill whole days."
+        } ?: "No areas fit; this is a direct route."
+        return Composition(
+            title = intent.title, summary = summary.trim(), choice = choice, alternatives = alternatives,
+            days = days, problems = problems.distinct(),
+            areas = areas.filter { !it.isStart && !it.isEnd }.sortedByDescending { morningValue(it.near, 180, emptySet()) }.take(12).map { a ->
+                AreaSummary(a.name, round(a.center.lat), round(a.center.lng), round(morningValue(a.near, 180, emptySet())), a.good, a.wide.take(6).map { it.place.name })
+            },
+            trip = trip,
+            sources = listOf(catalog.about, "Camps: USFS, BLM, OpenStreetMap", "Clubs: All the Places, Overture Maps, OpenStreetMap", "Sun: NOAA solar equations"),
+        )
+    }
+
+    // ---------------------------------------------------------------- places and areas
+
+    private fun resolve(ref: String, start: LatLng, end: LatLng): Place? {
+        if (ref.startsWith("osm:")) {
+            catalog.along(listOf(start, end), 400.0).firstOrNull { it.id == ref }?.let { return it }
+        }
+        val mid = LatLng((start.lat + end.lat) / 2, (start.lng + end.lng) / 2)
+        val radius = Geo.miles(start, end) * 1.609 / 2 + 250
+        val hits = catalog.named(ref, mid, radius)
+        return hits.maxByOrNull { it.fame * 10 - Geo.miles(mid, it.pos) / 50 + (if (PlaceBuilder.norm(it.name) == PlaceBuilder.norm(ref)) 100 else 0) }
+    }
+
+    private fun syntheticEnd(start: LatLng, intent: Intent): LatLng {
+        val deg = headingDegrees(intent.heading) ?: 225.0
+        // A few days of short hops: about 70 road miles of progress a day.
+        val miles = (intent.days * 70.0).coerceIn(60.0, 700.0)
+        val r = miles / 3958.8
+        val lat1 = Math.toRadians(start.lat)
+        val lng1 = Math.toRadians(start.lng)
+        val b = Math.toRadians(deg)
+        val lat2 = Math.asin(sin(lat1) * cos(r) + cos(lat1) * sin(r) * cos(b))
+        val lng2 = lng1 + atan2(sin(b) * sin(r) * cos(lat1), cos(r) - sin(lat1) * sin(lat2))
+        return LatLng(Math.toDegrees(lat2), Math.toDegrees(lng2))
+    }
+
+    /** Fraction along [path] (0..1) and km off it. */
+    private fun project(p: LatLng, path: List<LatLng>): Pair<Double, Double> {
+        if (path.size < 2) return 0.0 to Geo.miles(p, path.first()) * 1.609
+        val lens = (0 until path.size - 1).map { Geo.miles(path[it], path[it + 1]) }
+        val total = lens.sum().coerceAtLeast(1e-6)
+        var best = Double.MAX_VALUE
+        var bestT = 0.0
+        var acc = 0.0
+        val k = cos(Math.toRadians(p.lat))
+        for (i in lens.indices) {
+            val a = path[i]; val b = path[i + 1]
+            val ax = (b.lng - a.lng) * k; val ay = b.lat - a.lat
+            val px = (p.lng - a.lng) * k; val py = p.lat - a.lat
+            val len2 = ax * ax + ay * ay
+            val u = if (len2 < 1e-12) 0.0 else ((px * ax + py * ay) / len2).coerceIn(0.0, 1.0)
+            val q = LatLng(a.lat + (b.lat - a.lat) * u, a.lng + (b.lng - a.lng) * u)
+            val d = Geo.miles(p, q)
+            if (d < best) { best = d; bestT = (acc + lens[i] * u) / total }
+            acc += lens[i]
+        }
+        return bestT to best * 1.609
+    }
+
+    private fun buildAreas(ranked: List<ScoredPlace>, path: List<LatLng>, start: LatLng, end: LatLng, anchors: List<Place>, intent: Intent): List<Area> {
+        fun kmBetween(a: LatLng, b: LatLng) = Geo.miles(a, b) * 1.609
+        val out = ArrayList<Area>()
+        out += Area(0, start, "around ${intent.start.name}", ranked.filter { kmBetween(start, it.place.pos) <= 15 },
+            ranked.filter { kmBetween(start, it.place.pos) <= 35 }, 0.0, isStart = true)
+        val used = HashSet<String>()
+        val seeds = anchors.mapNotNull { a -> ranked.firstOrNull { it.place.id == a.id } } + ranked
+        for (s in seeds) {
+            if (s.place.id in used) continue
+            if (kmBetween(start, s.place.pos) <= 12) { used += s.place.id; continue }
+            val members = ranked.filter { it.place.id !in used && kmBetween(s.place.pos, it.place.pos) <= 15 }
+            if (members.isEmpty()) continue
+            members.forEach { used += it.place.id }
+            var wLat = 0.0; var wLng = 0.0; var w = 0.0
+            for (m in members) { val ww = m.score + 0.05; wLat += m.place.lat * ww; wLng += m.place.lng * ww; w += ww }
+            // Keep the centre close to the seed so a straggler doesn't drag it off into the woods.
+            val c = LatLng((wLat / w + s.place.lat) / 2, (wLng / w + s.place.lng) / 2)
+            val wide = ranked.filter { kmBetween(c, it.place.pos) <= 35 }
+            if (!hasCampAndGym(c, intent)) continue
+            out += Area(out.size, c, "around ${s.place.name}", members.sortedByDescending { it.score }, wide, project(c, path).first)
+            if (out.size >= 60) break
+        }
+        if (intent.end != null) {
+            out += Area(out.size, end, "near ${intent.end.name}", ranked.filter { kmBetween(end, it.place.pos) <= 15 },
+                ranked.filter { kmBetween(end, it.place.pos) <= 35 }, 1.0, isEnd = true)
+        }
+        return out
+    }
+
+    private fun hasCampAndGym(c: LatLng, intent: Intent): Boolean {
+        val campMiles = times.maxCrowMiles(intent.campRadiusMin * 1.3)
+        val gymMiles = times.maxCrowMiles((intent.campRadiusMin + intent.maxToGymMin) * 1.3)
+        val tierMax = if (intent.verifiedCampsOnly) 2 else 3
+        return data.camps.any { it.tier <= tierMax && Geo.miles(c, it.pos) <= campMiles } &&
+            data.gyms.any { Geo.miles(c.lat, c.lng, it.lat, it.lng) <= gymMiles }
+    }
+
+    /** Value of the walks a stretch of [budget] minutes can hold, skipping [taken]; picks best-first. */
+    private fun picks(pool: List<ScoredPlace>, budget: Int, taken: Set<String>): List<ScoredPlace> {
+        val out = ArrayList<ScoredPlace>()
+        var left = budget
+        for (p in pool) {
+            if (p.place.id in taken) continue
+            val cost = p.place.dwellMin + 15
+            if (cost > left) continue
+            out += p
+            left -= cost
+            if (left < 30) break
+        }
+        return out
+    }
+
+    private fun value(ps: List<ScoredPlace>): Double {
+        var v = 0.0
+        ps.sortedByDescending { it.score }.forEachIndexed { i, p -> v += p.score * when (i) { 0 -> 1.0; 1 -> 0.8; 2 -> 0.6; else -> 0.45 } }
+        return v
+    }
+
+    private fun morningValue(pool: List<ScoredPlace>, budget: Int, taken: Set<String>) = value(picks(pool, budget, taken))
+
+    // ---------------------------------------------------------------- choosing where to wake up
+
+    private fun dateOf(intent: Intent, day: Int) = Dates.plusDays(intent.startDate, day - 1)
+
+    /** Day numbers (1-based) a block covers, for every week of the trip it fits in. */
+    private fun blockOccurrences(b: RecBlock, intent: Intent): List<List<Int>> {
+        val wd = b.days.map { Weekdays.parse(it) }.filter { it >= 0 }
+        if (wd.isEmpty()) return emptyList()
+        val out = ArrayList<List<Int>>()
+        for (d in 1..intent.days) {
+            if (Weekdays.index(dateOf(intent, d)) != wd.first()) continue
+            val run = wd.indices.map { d + it }
+            val ok = run.all { it <= intent.days } && run.zip(wd).all { (day, w) -> Weekdays.index(dateOf(intent, day)) == w }
+            // A recreation day keeps you at its area overnight; the first morning has to come from somewhere.
+            if (ok && run.first() >= 2) out += run
+        }
+        return out
+    }
+
+    private fun driveOk(a: Area, b: Area, intent: Intent): Boolean =
+        times.minutes(a.center, b.center, 2) * pad <= intent.maxDriveMin - 20
+
+    private fun driveMin(a: Area, b: Area) = times.minutes(a.center, b.center, 2) * pad
+
+    /**
+     * Best runs of mornings. A run is consecutive mornings in one area; every day of a run but its last
+     * is spent there (a recreation day, or a linger day that still works). Runs move forward along the
+     * line of travel and every hop fits the drive limit.
+     */
+    private fun solve(areas: List<Area>, intent: Intent, rec: Set<Int>, block: RecBlock?, anchorAreas: List<Int>, label: String): Option? {
+        val nDays = intent.days
+        val nA = areas.size
+        val full = (1 shl anchorAreas.size) - 1
+        val endArea = areas.firstOrNull { it.isEnd }
+        fun bit(a: Int) = anchorAreas.indexOf(a).let { if (it < 0) 0 else 1 shl it }
+        // A block needs a rich area.
+        val blockOk: (Area) -> Boolean = { a -> block == null || a.good >= block.minPlaces }
+
+        // best[d][a][mask]: best value with a run starting on day d in area a.
+        val inf = Double.NEGATIVE_INFINITY
+        val best = Array(nDays + 2) { Array(nA) { DoubleArray(full + 1) { inf } } }
+        val from = HashMap<Triple<Int, Int, Int>, Triple<Int, Int, Int>>()
+        val startArea = areas.first { it.isStart }.idx
+        best[1][startArea][bit(startArea)] = 0.0
+
+        fun runValue(a: Area, d0: Int, len: Int): Double? {
+            val taken = HashSet<String>()
+            var v = 0.0
+            for (k in 0 until len) {
+                val day = d0 + k
+                val stays = k < len - 1
+                val isRec = day in rec
+                if (isRec && !stays && !(day == nDays && endArea == null)) return null // a recreation day can't end with a move
+                if (stays && !isRec) v -= 0.25 // lingering on a work day: allowed, not preferred
+                if (isRec && !blockOk(a)) return null
+                val ps = picks(if (isRec) a.wide else a.near, if (isRec) 420 else 180, taken)
+                ps.forEach { taken += it.place.id }
+                v += value(ps) * (if (isRec) 1.0 else 1.0)
+            }
+            return v
+        }
+
+        var bestFinal = inf
+        var bestState: Triple<Int, Int, Int>? = null
+        var bestFinalArea = -1
+        for (d in 1..nDays) for (ai in 0 until nA) for (mask in 0..full) {
+            val cur = best[d][ai][mask]
+            if (cur == inf) continue
+            val a = areas[ai]
+            for (len in 1..(nDays - d + 1)) {
+                val rv = runValue(a, d, len) ?: continue
+                val lastDay = d + len - 1
+                val v = cur + rv
+                if (lastDay == nDays) {
+                    // Tonight's camp: near the end, or near the next area ahead, or here when open-ended.
+                    val finals = when {
+                        lastDay in rec -> listOf(a)
+                        endArea != null -> listOf(endArea)
+                        else -> areas.filter { it.idx == ai || (!it.isStart && it.t > a.t && driveOk(a, it, intent)) }
+                    }
+                    for (f in finals) {
+                        if (f.idx != ai && !driveOk(a, f, intent)) continue
+                        if (f.idx == ai && lastDay !in rec && endArea == null && a.isStart) continue
+                        val m2 = mask or bit(f.idx)
+                        val bonus = if (f.idx == ai) 0.0 else 0.3 * morningValue(f.near, 180, emptySet()) - 0.002 * driveMin(a, f)
+                        val total = v + bonus - (if (m2 != full) 100.0 * Integer.bitCount(full and m2.inv()) else 0.0)
+                        if (total > bestFinal) { bestFinal = total; bestState = Triple(d, ai, mask); bestFinalArea = f.idx }
+                    }
+                    continue
+                }
+                val nd = lastDay + 1
+                for (b in areas) {
+                    if (b.idx == ai || b.isStart || b.isEnd) continue
+                    if (b.t < a.t - 0.03 || !driveOk(a, b, intent)) continue
+                    val m2 = mask or bit(b.idx)
+                    val nv = v - 0.002 * driveMin(a, b)
+                    if (nv > best[nd][b.idx][m2]) {
+                        best[nd][b.idx][m2] = nv
+                        from[Triple(nd, b.idx, m2)] = Triple(d, ai, mask)
+                    }
+                }
+            }
+        }
+        val s = bestState ?: return null
+        val runs = ArrayList<Pair<Int, Int>>()
+        var st: Triple<Int, Int, Int>? = s
+        while (st != null) { runs += st.first to st.second; st = from[st] }
+        runs.reverse()
+        val visited = runs.map { it.second }.toSet() + bestFinalArea
+        val missing = anchorAreas.filter { it !in visited }.map { areas[it].name }
+        return Option(label, rec, block, runs, bestFinalArea, bestFinal + (if (missing.isEmpty()) 0.0 else 100.0 * missing.size), missing)
+    }
+
+    private fun morningAreas(runs: List<Pair<Int, Int>>, nDays: Int): IntArray {
+        val out = IntArray(nDays)
+        for ((i, r) in runs.withIndex()) {
+            val endDay = runs.getOrNull(i + 1)?.first?.minus(1) ?: nDays
+            for (d in r.first..endDay) out[d - 1] = r.second
+        }
+        return out
+    }
+
+    // ---------------------------------------------------------------- planner hand-off
+
+    /**
+     * Nights become stops: night d sleeps near the area of morning d+1 (the last night near the final
+     * area). Consecutive nights near one area are one stop with extra stay days; each move is a one-day
+     * leg. A token last stop gives the final night a camp (the planner's last day never camps).
+     */
+    private fun toTrip(intent: Intent, areas: List<Area>, runs: List<Pair<Int, Int>>, finalArea: Int, start: LatLng, end: LatLng, endName: String): Trip {
+        val nDays = intent.days
+        val mornings = morningAreas(runs, nDays)
+        val home = intent.endIsHome && intent.end != null
+        val nights = (1..(if (home) nDays - 1 else nDays)).map { d -> if (d < nDays) mornings[d] else finalArea }
+        val stops = ArrayList<Stop>()
+        stops += Stop("start", intent.start.name, start.lat, start.lng)
+        var i = 0
+        while (i < nights.size) {
+            var j = i
+            while (j + 1 < nights.size && nights[j + 1] == nights[i]) j++
+            val a = areas[nights[i]]
+            val name = if (a.isEnd) endName else a.name.removePrefix("around ").removePrefix("near ")
+            stops += Stop("a${a.idx}-${i + 1}", name, round(a.center.lat), round(a.center.lng),
+                stayDays = j - i, radiusMin = intent.campRadiusMin, sleepNear = true)
+            i = j + 1
+        }
+        if (home) stops += Stop("end", intent.end!!.name, end.lat, end.lng)
+        else stops.last().let { stops += Stop("tail", it.name, it.lat, it.lng) }
+        val legs = (0 until stops.size - 1).map { Leg(LegMode.FIXED, 1) }
+        val total = legs.size + stops.sumOf { it.stayDays }
+        return Trip(
+            name = intent.title, startDate = intent.startDate, targetDays = total, stops = stops, legs = legs,
+            rules = Rules(maxDriveMin = intent.maxDriveMin, maxToGymMin = intent.maxToGymMin, maxNightsPerCamp = 3,
+                padPercent = 10, verifiedOnly = intent.verifiedCampsOnly, pace = Pace.BALANCED),
+        )
+    }
+
+    // ---------------------------------------------------------------- timing the days
+
+    private fun gymRef(c: Club) = GymRef(c.id, c.name, c.fullAddress, c.lat, c.lng, c.hours, c.phone)
+    private fun campRef(c: Camp) = CampRef(c.id, c.name, c.lat, c.lng, c.sourceLabel, c.place, c.note, c.url)
+    private fun visit(s: ScoredPlace, minutes: Int) = Visit(s.place.id, s.place.name, s.place.kind, s.why, s.place.lat, s.place.lng, minutes, s.place.mapUrl, s.place.image)
+
+    /** Minutes the work of each day should take, honouring the weekly total and the overrides. */
+    private fun workTargets(intent: Intent, rec: Set<Int>): Pair<IntArray, List<String>> {
+        val w = intent.work
+        val out = IntArray(intent.days)
+        val notes = ArrayList<String>()
+        if (w.weeklyHours <= 0) return out to notes
+        val off = w.offDays.map { Weekdays.parse(it) }.toSet()
+        val maxDay = (w.maxDailyHours * 60).roundToInt()
+        val overrides = intent.overrides.associateBy { it.date }
+        // Group trip days by Monday-based week.
+        val weeks = (1..intent.days).groupBy { Math.floorDiv(Dates.toEpochDay(dateOf(intent, it)) + 3, 7L) }
+        for ((_, days) in weeks) {
+            var need = (w.weeklyHours * 60).roundToInt()
+            val workDays = ArrayList<Int>()
+            for (d in days) {
+                val date = dateOf(intent, d)
+                val o = overrides[date]
+                when {
+                    o?.workHours != null -> { out[d - 1] = (o.workHours * 60).roundToInt(); need -= out[d - 1] }
+                    d in rec || o?.recreation == true || Weekdays.index(date) in off -> {}
+                    else -> workDays += d
+                }
+            }
+            val outside = if (w.offTripDaysCount) (0..6).count { wd -> days.none { Weekdays.index(dateOf(intent, it)) == wd } && wd !in off } else 0
+            val slots = workDays.size + outside
+            if (slots == 0) { if (need > 0) notes += "No work days left in the week of ${dateOf(intent, days.first())} for ${w.weeklyHours}h."; continue }
+            val per = need.toDouble() / slots
+            val each = (Math.ceil(per / 15.0) * 15).toInt().coerceAtMost(maxDay)
+            if (per > maxDay) notes += "The week of ${Dates.short(dateOf(intent, days.first()))} needs ${Planner.fmtMin(per.roundToInt())}/day of ${w.label}, above the ${w.maxDailyHours}h limit; short by ${Planner.fmtMin(((per - maxDay) * slots).roundToInt())}."
+            for (d in workDays) out[d - 1] = each
+        }
+        return out to notes
+    }
+
+    private fun schedule(intent: Intent, areas: List<Area>, mornings: IntArray, finalArea: Int, rec: Set<Int>, block: RecBlock?,
+                         plan: Plan, problems: MutableList<String>): List<WanderDay> {
+        var afterDark = 0
+        val (work, workNotes) = workTargets(intent, rec)
+        problems += workNotes
+        val taken = HashSet<String>()
+        val out = ArrayList<WanderDay>()
+        val overrides = intent.overrides.associateBy { it.date }
+        val recSorted = rec.sorted()
+        // The block's shower plan: an evening shower on its last day, or mornings around it when the club is far.
+        var blockShower = block?.shower ?: ""
+        if (block != null && blockShower == "evening_last_day" && recSorted.isNotEmpty()) {
+            val pd = plan.days.getOrNull(recSorted.last() - 1)
+            val gym = pd?.gymId?.let { data.gymById[it] }
+            val area = areas[mornings[recSorted.last() - 1]]
+            val far = gym == null || times.minutes(area.center, LatLng(gym.lat, gym.lng), 1) * pad > block.maxDetourMin
+            if (far) {
+                blockShower = "mornings_around"
+                problems += "The nearest Planet Fitness to ${area.name} is more than ${block.maxDetourMin} min away, so the recreation days shower the first morning and the morning after instead of the last evening."
+            }
+        }
+
+        for (d in 1..intent.days) {
+            val date = dateOf(intent, d)
+            val pd = plan.days.getOrNull(d - 1)
+            val a = areas[mornings[d - 1]]
+            val nextArea = if (d < intent.days) areas[mornings[d]] else areas[finalArea]
+            val prev: LatLng = if (d == 1) LatLng(intent.start.lat, intent.start.lng)
+            else plan.days.getOrNull(d - 2)?.campId?.let { data.campById[it]?.pos } ?: a.center
+            val gym = pd?.gymId?.let { data.gymById[it] }
+            val camp = pd?.campId?.let { data.campById[it] }
+            val homeDay = d == intent.days && intent.endIsHome && intent.end != null
+            val nextGym = plan.days.getOrNull(d)?.gymId?.let { data.gymById[it] }
+                ?: camp?.let { c -> data.gyms.minByOrNull { Geo.miles(c.lat, c.lng, it.lat, it.lng) } }
+            val tz = Zones.at(a.center.lat, a.center.lng, data.gyms)
+            val sun = Sun.day(date, a.center.lat, a.center.lng, tz)
+            val o = overrides[date]
+            val isRec = d in rec || o?.recreation == true
+            val moving = !isRec && nextArea.idx != a.idx
+            val mode = when { isRec -> "recreation"; homeDay -> "final"; moving -> "travel"; else -> "linger" }
+
+            var shower = o?.shower ?: intent.shower.timing
+            if (block != null && recSorted.isNotEmpty()) {
+                val i = recSorted.indexOf(d)
+                when (blockShower) {
+                    "evening_last_day" -> if (i >= 0) shower = if (i == recSorted.lastIndex) "evening" else "none"
+                    "mornings_around" -> if (i >= 0) shower = if (i == 0) "first_thing" else "none"
+                }
+            }
+
+            val notes = ArrayList<String>()
+            val events = ArrayList<Event>()
+            var driveTotal = 0
+            fun ev(kind: String, s: Int, e: Int, title: String, place: String = "", pos: LatLng? = null, url: String = "", note: String = "") {
+                if (e <= s) return
+                events += Event(date, Clock.fmt(s), Clock.fmt(e), Zones.toUtcMillis(date, s, tz), Zones.toUtcMillis(date, e, tz), kind, title, place,
+                    pos?.lat, pos?.lng, url, note)
+            }
+            fun drive(from: LatLng, to: LatLng, campEnds: Int): Int {
+                val m = (Math.ceil(times.minutes(from, to, campEnds) * pad / 5.0) * 5).toInt()
+                driveTotal += m
+                return m
+            }
+
+            val earliest = Clock.parse(intent.earliestStart) ?: 6 * 60
+            var t = max(earliest, (sun.goldenMorning.start / 5) * 5)
+            var here = prev
+            val showerMin = intent.shower.minutes
+            val target = work[d - 1]
+            // Work: dinner peak first (17:00-21:00), then the lunch peak ending 14:00, then later evening.
+            val workB = min(target, 240)
+            var rest = target - workB
+            val workALen = min(rest, 210)
+            rest -= workALen
+            val lateExtra = min(rest, 90)
+            rest -= lateExtra
+            val workAStart = if (workALen > 0) 14 * 60 - workALen else -1
+
+            fun doShower(at: Int, g: Club?): Int {
+                if (g == null) { notes += "No Planet Fitness found for today's shower."; return at }
+                val dm = drive(here, LatLng(g.lat, g.lng), if (here == prev) 1 else 0)
+                val s = at + dm
+                ev("shower", s, s + showerMin, "Shower · ${g.name}", g.fullAddress, LatLng(g.lat, g.lng), g.url,
+                    listOf(g.hours.takeIf { it.isNotBlank() }?.let { "Hours: ${HoursText.short(it)}" }, if (dm > 0) "$dm min drive" else null).filterNotNull().joinToString(" · "))
+                here = LatLng(g.lat, g.lng)
+                return s + showerMin
+            }
+
+            fun outing(until: Int, pool: List<ScoredPlace>, budget: Int): List<Visit> {
+                val chosen = picks(pool, budget, taken).toMutableList()
+                // Visit in nearest-next order from where you are.
+                val order = ArrayList<ScoredPlace>()
+                var pos = here
+                while (chosen.isNotEmpty()) {
+                    val n = chosen.minBy { Geo.miles(pos, it.place.pos) }
+                    order += n; chosen.remove(n); pos = n.place.pos
+                }
+                val visits = ArrayList<Visit>()
+                for (p in order) {
+                    val dm = (Math.ceil(times.minutes(here, p.place.pos, if (here == prev) 1 else 0) * pad / 5.0) * 5).toInt()
+                    val dwell = p.place.dwellMin
+                    if (t + dm + dwell > until) continue
+                    driveTotal += dm
+                    t += dm
+                    val light = when {
+                        t < sun.goldenMorning.end -> "golden hour"
+                        t + dwell > sun.goldenEvening.start && t < sun.goldenEvening.end -> "golden hour"
+                        else -> ""
+                    }
+                    ev("outing", t, t + dwell, p.place.name, p.place.kind, p.place.pos, p.place.mapUrl,
+                        listOf(p.why, light.takeIf { it.isNotBlank() }, p.place.description.takeIf { it.isNotBlank() }).filterNotNull().joinToString(" · "))
+                    visits += visit(p, dwell)
+                    taken += p.place.id
+                    t += dwell
+                    here = p.place.pos
+                }
+                return visits
+            }
+
+            val visits = ArrayList<Visit>()
+            if (shower == "first_thing") t = doShower(t, gym)
+
+            if (isRec) {
+                // A whole day here: walks from first light to the end of golden hour, a break at midday.
+                val endLight = sun.goldenEvening.end
+                val midday = (sun.solarNoon / 15) * 15
+                visits += outing(midday, a.wide, (midday - t).coerceAtLeast(0))
+                ev("break", max(t, midday - 15), max(t, midday - 15) + 45, "Lunch break")
+                t = max(t, midday - 15) + 45
+                visits += outing(endLight, a.wide, (endLight - t).coerceAtLeast(0))
+                if (t < sun.goldenEvening.start - 30) {
+                    ev("light", sun.goldenEvening.start, sun.goldenEvening.end, "Golden hour", a.name, a.center,
+                        note = "Free time until then; revisit the best spot of the day for the low light")
+                    t = sun.goldenEvening.end
+                }
+                if (shower == "evening") t = doShower(max(t, sun.goldenEvening.end - 15), gym)
+                if (camp != null) {
+                    val dm = drive(here, camp.pos, 1)
+                    ev("camp", t + dm, t + dm + 30, "Camp · ${camp.name}", camp.place, camp.pos, camp.url, camp.sourceLabel)
+                }
+            } else {
+                // Morning walks, then the shower, then work, then on to tonight's area.
+                val gymPos = gym?.let { LatLng(it.lat, it.lng) }
+                val gymDrive = gymPos?.let { (times.minutes(a.center, it, 0) * pad).roundToInt() } ?: 0
+                val showerBy = when {
+                    workAStart > 0 -> workAStart - 5
+                    moving -> min(13 * 60, 17 * 60 - driveMin(a, nextArea).roundToInt() - 15)
+                    else -> 13 * 60
+                }
+                val outingUntil = if (shower == "after_outing") showerBy - showerMin - gymDrive else showerBy
+                visits += outing(outingUntil, a.near, (outingUntil - t).coerceAtLeast(0))
+                if (shower == "after_outing") t = doShower(t, gym)
+                val town = gym?.city?.ifBlank { null } ?: a.name.removePrefix("around ")
+                val nextTownGym = if (homeDay) null else nextGym
+                val dest: LatLng = when {
+                    homeDay -> LatLng(intent.end!!.lat, intent.end.lng)
+                    moving -> nextTownGym?.let { LatLng(it.lat, it.lng) } ?: camp?.pos ?: nextArea.center
+                    else -> gymPos ?: a.center
+                }
+                val destName = if (homeDay) intent.end!!.name else nextTownGym?.city?.ifBlank { null } ?: nextArea.name.removePrefix("around ")
+                var driven = false
+                fun driveOn() {
+                    if (driven || !(moving || homeDay)) return
+                    val dm = drive(here, dest, 0)
+                    if (dm > 0) ev("drive", t, t + dm, "Drive to $destName", note = "about ${Planner.fmtMin(dm)}")
+                    t += dm
+                    here = dest
+                    driven = true
+                }
+                // Nothing to walk this morning: get the drive done early and spend the day at the next area.
+                val early = visits.isEmpty() && (moving || homeDay)
+                if (early) {
+                    driveOn()
+                    val until = if (workAStart > 0) workAStart - 10 else 13 * 60
+                    if (until - t >= 50) visits += outing(until, if (homeDay) a.near else nextArea.near, until - t)
+                }
+                if (workALen > 0) {
+                    val s = max(t, workAStart)
+                    val lunchTown = if (early) destName else town
+                    ev("work", s, s + workALen, "${intent.work.label} · $lunchTown (lunch)", (if (early) nextTownGym?.cityLine else gym?.cityLine).orEmpty(), here)
+                    t = s + workALen
+                }
+                if (shower == "evening" && !moving) t = doShower(t, gym)
+                driveOn()
+                // An unhurried gap before the dinner rush: one more walk, ideally in golden hour.
+                val workBStart = max(t, 17 * 60)
+                if (workBStart - t >= 50) {
+                    val pool = (if (moving) nextArea.near else a.near)
+                    visits += outing(workBStart - 10, pool, workBStart - 10 - t)
+                }
+                val bStart = max(t, workBStart)
+                if (workB > 0) {
+                    val town2 = if (moving) nextTownGym?.city?.ifBlank { null } ?: nextArea.name.removePrefix("around ") else town
+                    val len = workB + lateExtra
+                    ev("work", bStart, bStart + len, "${intent.work.label} · $town2 (dinner)", (if (moving) nextTownGym?.cityLine else gym?.cityLine).orEmpty(), here)
+                    t = bStart + len
+                    if (t > 22 * 60 + 30) notes += "Work runs past 22:30; consider a shorter drive or fewer hours today."
+                }
+                if (rest > 0) notes += "${Planner.fmtMin(rest)} of today's ${intent.work.label} didn't fit; it needs another day."
+                if (shower == "evening" && moving) t = doShower(t, nextGym)
+                if (!homeDay && camp != null) {
+                    val dm = drive(here, camp.pos, 1)
+                    ev("camp", t + dm, t + dm + 30, "Camp · ${camp.name}", camp.place, camp.pos, camp.url, camp.sourceLabel)
+                    if (t + dm > sun.civilDusk) afterDark++
+                }
+            }
+            if (driveTotal > intent.maxDriveMin) notes += "Driving totals ${Planner.fmtMin(driveTotal)}, over the ${Planner.fmtMin(intent.maxDriveMin)} limit."
+            camp?.let { c -> Planner.seasonWarning(c, date)?.let { notes += it } }
+            weather?.invoke(a.center, date)?.let { w -> notes += w.describe() }
+            if (d == 1 && a.near.isEmpty() && !isRec) notes += "Nothing that fits your taste right around ${intent.start.name}; the day starts with the shower."
+
+            out += WanderDay(
+                day = d, date = date, weekday = Weekdays.long(date), timeZone = tz, mode = mode,
+                area = a.name, sun = sun, outings = visits, gym = gym?.let { gymRef(it) },
+                showered = when (shower) { "none" -> "no shower"; "first_thing" -> "morning, before walks"; "evening" -> "evening"; else -> "morning, after walks" },
+                workMin = events.filter { it.kind == "work" }.sumOf { minutesBetween(it.start, it.end) },
+                driveMin = driveTotal, camp = if (homeDay) null else camp?.let { campRef(it) }, events = events.sortedBy { it.startUtc }, notes = notes,
+            )
+        }
+        if (afterDark >= 2) problems += "Evening work ends after dark, so $afterDark nights reach camp in the dark: pass the camp in daylight when the route allows, or pick spots right off a paved road."
+        else if (afterDark == 1) problems += "One night reaches camp after dark; scout it on the way past if you can."
+        return out
+    }
+
+    private fun minutesBetween(a: String, b: String): Int = (Clock.parse(b) ?: 0) - (Clock.parse(a) ?: 0)
+
+    companion object {
+        fun round(v: Double) = Math.round(v * 1e4) / 1e4
+
+        fun headingDegrees(h: String): Double? {
+            val s = h.trim().lowercase().replace("-", "").replace(" ", "")
+            if (s.isEmpty()) return null
+            s.toDoubleOrNull()?.let { return it }
+            val map = mapOf(
+                "n" to 0.0, "north" to 0.0, "nne" to 22.5, "ne" to 45.0, "northeast" to 45.0, "ene" to 67.5, "e" to 90.0, "east" to 90.0,
+                "ese" to 112.5, "se" to 135.0, "southeast" to 135.0, "sse" to 157.5, "s" to 180.0, "south" to 180.0, "ssw" to 202.5,
+                "sw" to 225.0, "southwest" to 225.0, "wsw" to 247.5, "w" to 270.0, "west" to 270.0, "wnw" to 292.5, "nw" to 315.0,
+                "northwest" to 315.0, "nnw" to 337.5,
+            )
+            return map[s]
+        }
+    }
+}
+
+private object HoursText {
+    fun short(raw: String): String = com.pfmap.app.data.Hours.humanize(raw).joinToString("; ").take(120)
+}

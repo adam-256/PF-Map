@@ -532,6 +532,15 @@ def parse_overpass(data: dict) -> list[dict]:
     return camps
 
 
+# Public land that bans camping outright: Pennsylvania's State Game Lands (Game Commission rules allow
+# it only at a few designated trail shelters).
+CAMPING_BANNED = re.compile(r"\bstate game lands?\b", re.I)
+
+
+def camping_banned(land: str) -> bool:
+    return bool(land) and bool(CAMPING_BANNED.search(land))
+
+
 # Public land where dispersed camping is the norm (or commonly allowed). National parks and state
 # parks are deliberately absent: camping there means a paid campground or a backcountry permit.
 PUBLIC_AREA = re.compile(r"(national forest|national grassland|state forest|bureau of land management|\bblm\b|"
@@ -660,6 +669,9 @@ def from_osm_files(paths: list[str], previous: list[dict] | None = None) -> list
         land = index.find(c["lat"], c["lng"]) if len(index) else None
         if land:
             c["land"] = land[:80]
+        if camping_banned(c.get("land", "")) or camping_banned(c["area"]):
+            off_land += 1
+            continue
         if c["tier"] >= 2 and NOT_CAMPING.search(c["name"] + " " + c["area"]):
             in_campground += 1  # a store lot, resort or RV park, not dispersed camping
             continue

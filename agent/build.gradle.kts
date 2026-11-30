@@ -28,7 +28,7 @@ application {
 // Bundle the published club and camp lists so the jar works offline; it refreshes them when it can.
 sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("bundled"))
 val bundleData by tasks.registering(Copy::class) {
-    from(rootProject.file("data")) { include("clubs.json", "camps.json") }
+    from(rootProject.file("data")) { include("clubs.json", "camps.json", "places.json.gz") }
     into(layout.buildDirectory.dir("bundled/cw-data"))
 }
 tasks.named("processResources") { dependsOn(bundleData) }

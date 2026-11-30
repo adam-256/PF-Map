@@ -79,6 +79,14 @@ class MergeTest(unittest.TestCase):
         self.assertIsNone(u.make_camp("x", "x", 21.3, -157.8, 1, "osm"))  # Hawaii
 
 
+class CampingBannedTest(unittest.TestCase):
+    def test_pennsylvania_game_lands_are_out(self):
+        self.assertTrue(u.camping_banned("State Game Lands 217"))
+        self.assertTrue(u.camping_banned("Pennsylvania State Game Land 12"))
+        self.assertFalse(u.camping_banned("Tiadaghton State Forest"))
+        self.assertFalse(u.camping_banned(""))
+
+
 if __name__ == "__main__":
     unittest.main()
 
