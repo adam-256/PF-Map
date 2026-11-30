@@ -73,6 +73,14 @@ class Engine(
 
     private fun myCamps(): List<Camp> = store.loadMyCamps()
 
+    /** Adds camp spots from a GPX, KML or CSV export; returns (added, total of yours). */
+    fun importCamps(fileName: String, text: String, replace: Boolean): Pair<Int, Int> {
+        val got = com.pfmap.app.trip.CampImport.parse(fileName, text)
+        val mine = if (replace) got else (store.loadMyCamps() + got).distinctBy { it.id }
+        store.saveMyCamps(mine)
+        return got.size to mine.size
+    }
+
     fun composer(verify: Boolean, withWeather: Boolean): Composer {
         val data = tripData()
         val planner = Planner(data, times)

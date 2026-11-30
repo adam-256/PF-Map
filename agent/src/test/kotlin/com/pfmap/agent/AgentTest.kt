@@ -4,6 +4,8 @@ import com.pfmap.app.trip.TripJson
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -61,5 +63,13 @@ class AgentTest {
         // Exporting again replaces the trip rather than duplicating it.
         tools.call("export_calendar", TripJson.parseToJsonElement("""{"tripId":"$id"}""").jsonObject)
         assertEquals(ics.split("BEGIN:VEVENT").size, java.io.File(file).readText().split("BEGIN:VEVENT").size)
+    }
+
+    @Test fun importsYourOwnSpots() {
+        val gpx = """<?xml version="1.0"?><gpx><wpt lat="41.30" lon="-77.90"><name>Quiet pull-off</name></wpt><wpt lat="41.31" lon="-77.91"><name>Gravel spot</name></wpt></gpx>"""
+        val args = buildJsonObject { put("fileName", "mine.gpx"); put("content", gpx) }
+        val r = tools.call("import_camps", args)
+        assertFalse(r.text, r.isError)
+        assertTrue(engine.tripData().camps.any { it.name == "Quiet pull-off" && it.src == "mine" })
     }
 }

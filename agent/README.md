@@ -41,6 +41,7 @@ npx @modelcontextprotocol/inspector --cli java -jar cloud-wandering-agent.jar mc
 | `compose_trip` | Intent to a day-by-day, timed plan; weighs recreation blocks against moving on |
 | `get_trip`, `export_calendar` | Re-read a trip; write the "Cloud Wandering" calendar (.ics file, subscribable feed, events JSON) |
 | `plan_trip` | The original long A-to-B planner (stops, stay days, daily limits) |
+| `import_camps` | Your own camp spots from a GPX, KML or CSV export (e.g. iOverlander); kept on your server |
 
 ## Claude (Desktop or Code)
 

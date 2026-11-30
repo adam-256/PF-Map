@@ -370,6 +370,19 @@ class Tools(private val engine: Engine) {
             ToolResult(text, TripJson.encodeToJsonElement(com.pfmap.app.trip.Plan.serializer(), plan))
         },
 
+        Tool("import_camps", "Import your own camp spots",
+            "Adds camp spots from a GPX, KML or CSV file (for example your iOverlander, Campendium or Google My Maps export). They stay on this " +
+                "server, count as confirmed spots, and compose_trip and plan_trip can use them. Give the file's text, or a path on this server.",
+            obj(null, emptyList(), "fileName" to str("Original file name (its extension picks the format)"), "content" to str("The file's text"),
+                "path" to str("A file path on the server instead of content"), "replace" to bool("Replace your earlier spots instead of adding"))) { a ->
+            val path = a.str("path")
+            val text = a.str("content") ?: path?.let { java.io.File(it).takeIf { f -> f.isFile }?.readText() } ?: throw ToolError("Give 'content' or a readable 'path'.")
+            val name = a.str("fileName") ?: path?.substringAfterLast('/') ?: "spots.gpx"
+            val (added, total) = engine.importCamps(name, text, a.bool("replace") == true)
+            if (added == 0) throw ToolError("No camp spots found in $name (GPX waypoints, KML placemarks, or CSV with lat/lng columns).")
+            ToolResult("Added $added spots from $name; you now have $total of your own.", buildJsonObject { put("added", added); put("total", total) })
+        },
+
         Tool("refresh_data", "Refresh data",
             "Downloads the newest published club, camp and place lists.",
             obj(null, emptyList())) { _ -> ToolResult(engine.refresh()) },
