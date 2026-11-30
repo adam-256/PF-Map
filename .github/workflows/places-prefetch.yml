@@ -1,0 +1,54 @@
+name: Prefetch places extract
+
+# Fills the weekly per-region cache used by "Update places catalog" ahead of time (or re-fills one
+# region that failed), so the catalog build doesn't wait on a fresh download.
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: Geofabrik region (us-northeast, us-midwest, us-south, us-west)
+        default: us-northeast
+  push:
+    paths:
+      - .github/workflows/places-prefetch.yml
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      REGION: ${{ github.event.inputs.region || 'us-northeast' }}
+    steps:
+      - name: Week number
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Cached extract
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/osm/${{ env.REGION }}.geojsonseq
+          key: osm-places-${{ env.REGION }}-${{ steps.week.outputs.week }}
+
+      - name: Extract named natural features (Geofabrik + osmium)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get install -y -qq osmium-tool >/dev/null
+          mkdir -p "$RUNNER_TEMP/osm"
+          pbf="$RUNNER_TEMP/osm/$REGION.osm.pbf"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 20 -o "$pbf" "https://download.geofabrik.de/north-america/$REGION-latest.osm.pbf"
+          osmium tags-filter "$pbf" \
+            nwr/waterway=waterfall \
+            nwr/natural=waterfall,cliff,bare_rock,rock,stone,arch,rock_shelter,cave_entrance,gorge,blockfield,boulder,scree,valley,peak,grassland,heath,wetland \
+            nwr/tourism=viewpoint,attraction nwr/leisure=nature_reserve,park nwr/boundary=protected_area \
+            nwr/landuse=meadow,quarry nwr/historic=quarry,ruins,furnace,charcoal_pile,lime_kiln,mine \
+            nwr/old_growth=yes nwr/geological w/covered=yes \
+            -o "$RUNNER_TEMP/osm/1.osm.pbf" --overwrite
+          rm -f "$pbf"
+          osmium tags-filter "$RUNNER_TEMP/osm/1.osm.pbf" nwr/name -o "$RUNNER_TEMP/osm/2.osm.pbf" --overwrite
+          osmium export "$RUNNER_TEMP/osm/2.osm.pbf" -f geojsonseq -a type,id -o "$RUNNER_TEMP/osm/$REGION.part" --overwrite
+          mv "$RUNNER_TEMP/osm/$REGION.part" "$RUNNER_TEMP/osm/$REGION.geojsonseq"
+          echo "$REGION: $(wc -l < "$RUNNER_TEMP/osm/$REGION.geojsonseq") features, $(du -h "$RUNNER_TEMP/osm/$REGION.geojsonseq" | cut -f1)"
