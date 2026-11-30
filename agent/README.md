@@ -22,6 +22,12 @@ java -jar cloud-wandering-agent.jar tools                 # list the tools
 java -jar cloud-wandering-agent.jar call compose_trip @examples/binghamton-southwest.json
 ```
 
+To check that an MCP client sees it, use the official MCP Inspector:
+
+```bash
+npx @modelcontextprotocol/inspector --cli java -jar cloud-wandering-agent.jar mcp --method tools/list
+```
+
 ## Tools
 
 | Tool | What it does |
