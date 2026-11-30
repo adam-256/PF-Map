@@ -150,3 +150,17 @@ class LandAndRoadTest(unittest.TestCase):
         self.assertEqual([c["id"] for c in kept], ["c0", "c2"])
         self.assertEqual(kept[0]["road"], 50)
         self.assertIn("dropped 1", note)
+
+
+class RouteSpotsTest(unittest.TestCase):
+    def test_spacing_and_club_reach(self):
+        # a 20 km east-west road at 40N; spots every 3 km starting 0.5 km in
+        path = [[-105.0, 40.0], [-105.0 + 20 / 85.0, 40.0]]
+        pts = u.route_spots([path], lambda lat, lng: True)
+        self.assertEqual(len(pts), 7)
+        self.assertEqual(u.route_spots([path], lambda lat, lng: False), [])
+
+    def test_season_from_dates(self):
+        self.assertEqual(u.season_from_dates("05/15-10/31"), "May 15 – Oct 31")
+        self.assertEqual(u.season_from_dates("01/01-12/31"), "Year-round")
+        self.assertEqual(u.season_from_dates(""), "")

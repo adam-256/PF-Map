@@ -55,11 +55,15 @@ It first plans with distance-based estimates. It then sends every drive in the p
    - unnamed, unpriced spots with no facilities, kept only when they lie on public land and aren't one site of a developed campground.
 
    Public land means national forests, grasslands, BLM land, state forests and wildlife areas, taken from OSM protected-area boundaries. Hike-in, boat-in, backcountry, private, group-only, reservation-only and paid sites are dropped.
-3. **Drive-in check.** Each site is snapped to the nearest road a car can route on with OSRM. Tier-3 sites more than 800 m from such a road, and tier-2 sites more than 3 km away, are dropped. The app shows the distance when the last stretch is likely a dirt track.
+3. **BLM designated roads** (public domain). From BLM's Ground Transportation Linear Features data, the roads each field office's travel management plan designates for public motorized use, on routes entirely on BLM land and rated for 2WD/4WD-low (or unrated). The script places a spot about every 3 km along each road, keeps one per ~10 km area, and only those within reach of a Planet Fitness. BLM allows dispersed camping on most of its land for up to 14 days, usually within about 300 ft of a designated route. Tier 3.
+4. **National forest roads open to passenger cars** (public domain). From the national Motor Vehicle Use Map data, Forest Service roads at maintenance level 3+ (suitable for cars), sampled the same way. Most forests allow dispersed camping along them unless posted. The national data doesn't include each forest's camping-corridor markings, so the app tells you to check that forest's MVUM. Tier 3.
+5. **Drive-in check.** Each site is snapped to the nearest road a car can route on with OSRM. Tier-3 sites more than 800 m from such a road, and tier-2 sites more than 3 km away, are dropped. Spots on BLM and forest roads may sit up to 5 km down their own dirt road. The app shows the distance when the last stretch is likely a dirt track.
 
 The workflow **Plan default trip** plans the default trip in CI against the current data, checks every drive with the router, and commits [`data/default-trip.json`](data/default-trip.json). The app seeds its route cache from that file, so the first plan opens with real drive times.
 
 Dispersed camping rules vary by forest and season, so always check local orders, fire restrictions and road closures before you go.
+
+**Your own spots.** In *Edit trip → Your own camp spots* you can import a GPX, KML or CSV file, such as places from your own iOverlander, Campendium or Google My Maps account. The spots stay on your phone and the planner treats them as confirmed. iOverlander's terms allow personal, non-commercial use of its content but forbid scraping and redistribution, so its sites aren't in the shared camp list.
 
 ### Left out on purpose
 

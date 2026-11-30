@@ -1,5 +1,7 @@
 package com.pfmap.app.ui.trip
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -161,6 +163,20 @@ fun TripEditor(vm: TripViewModel, state: TripUi) {
             TextButton(onClick = vm::clearAvoids, enabled = avoided > 0) { Text("Allow all") }
         }
         Hint("Pin a day or swap a camp/club from any day in the list. ${state.campCount} camps loaded · ${state.campSource}")
+
+        Section("Your own camp spots")
+        Text(
+            "Import spots from a GPX, KML or CSV file, for example places you saved or downloaded from your own " +
+                "iOverlander, Campendium or Google My Maps account. They stay on this phone, count as confirmed " +
+                "spots, and the planner can use them.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importCamps) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Import a file") }
+            Spacer(Modifier.weight(1f))
+            if (state.importedCount > 0) TextButton(onClick = vm::clearImportedCamps) { Text("Remove ${state.importedCount}") }
+        }
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = vm::reset) { Text("Reset to Syracuse → Albuquerque → Derry") }
     }

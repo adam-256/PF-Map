@@ -27,7 +27,9 @@ data class Camp(
         get() = when (src) {
             "usfs" -> "USFS dispersed camping area"
             "mvum" -> "USFS road open to dispersed camping"
-            "blm" -> "BLM dispersed camping"
+            "blm" -> "BLM land along a designated road"
+            "fs-road" -> "National forest road open to cars (MVUM)"
+            "mine" -> "Your imported spot"
             else -> when {
                 tier <= 2 -> "Dispersed site (OpenStreetMap)"
                 name.startsWith("Unnamed") -> "Primitive spot on public land (OpenStreetMap)"

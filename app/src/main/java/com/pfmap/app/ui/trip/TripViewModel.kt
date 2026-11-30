@@ -57,6 +57,7 @@ data class TripUi(
     val canRedo: Boolean = false,
     val message: String? = null,
     val campCount: Int = 0,
+    val importedCount: Int = 0,
     val campSource: String = "",
     /** Summary of what the last edit changed, e.g. "3 other days changed". */
     val diff: String? = null,
@@ -127,15 +128,51 @@ class TripViewModel(app: Application) : AndroidViewModel(app) {
         val d = data ?: return
         val now = Settings(getApplication()).customClubs.mapTo(HashSet()) { it.id }
         if (now == customIds) return
-        setData(d.camps, clubsWithCustom(publishedClubs), _ui.value.campSource)
+        setData(publishedCamps, clubsWithCustom(publishedClubs), _ui.value.campSource)
         replan()
     }
 
+    private var publishedCamps: List<Camp> = emptyList()
+
     private fun setData(camps: List<Camp>, clubs: List<Club>, source: String) {
-        val d = TripData(camps, clubs)
+        publishedCamps = camps.filter { it.src != "mine" }
+        val mine = store.loadMyCamps()
+        val d = TripData(publishedCamps + mine, clubs)
         data = d
         planner = Planner(d, times)
-        _ui.update { it.copy(campCount = camps.size, campSource = source) }
+        _ui.update { it.copy(campCount = publishedCamps.size, campSource = source, importedCount = mine.size) }
+    }
+
+    /** Adds camp spots from a GPX, KML or CSV file the user picked; they stay on this phone. */
+    fun importCamps(uri: android.net.Uri) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = uri.lastPathSegment.orEmpty()
+                    val text = ctx.contentResolver.openInputStream(uri)!!.use { it.reader().readText() }
+                    val found = com.pfmap.app.trip.CampImport.parse(name, text)
+                    val merged = (store.loadMyCamps() + found).distinctBy { it.id }
+                    store.saveMyCamps(merged)
+                    found.size to merged.size
+                }
+            }
+            result.onSuccess { (found, total) ->
+                toast(if (found == 0) "No camp spots found in that file" else "Imported $found spots · $total of yours in total")
+                if (found > 0) reloadCamps()
+            }.onFailure { toast("Couldn't read that file: ${it.message ?: "unknown format"}") }
+        }
+    }
+
+    fun clearImportedCamps() {
+        store.saveMyCamps(emptyList())
+        reloadCamps()
+    }
+
+    private fun reloadCamps() {
+        val d = data ?: return
+        setData(publishedCamps, d.gyms, _ui.value.campSource)
+        replan()
     }
 
     // ------------------------------------------------------------------ planning

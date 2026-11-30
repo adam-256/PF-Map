@@ -70,7 +70,7 @@ LAT_RANGE = (24.0, 49.6)
 LNG_RANGE = (-125.0, -66.5)
 MIN_CAMPS = 1000
 # Bump when the filters change on purpose: the shrink guard only compares runs of the same pipeline.
-PIPELINE = 5
+PIPELINE = 6
 
 # ---------------------------------------------------------------------------- helpers
 
@@ -282,48 +282,166 @@ def from_usfs_recreation() -> list[dict]:
     return camps
 
 
-def from_usfs_mvum() -> list[dict]:
-    """MVUM road segments designated for dispersed camping alongside, one point per named road."""
-    camps: list[dict] = []
-    for layer in arcgis_layers(FS_MVUM):
-        if "road" not in layer.get("name", "").lower():
+BLM_GTLF = "https://gis.blm.gov/arcgis/rest/services/transportation/BLM_Natl_GTLF_Public_Display/MapServer"
+ROUTE_SPACING_KM = 3.0      # one candidate spot every ~3 km along a road
+ROUTE_CELL_DEG = 0.1        # at most one spot per ~10 km cell per source
+CLUB_REACH_MILES = 75.0     # spots farther than this from any Planet Fitness can't start a morning
+
+
+def load_club_points(path: str = "data/clubs.json") -> list[tuple[float, float]]:
+    try:
+        with open(path) as fh:
+            return [(c["lat"], c["lng"]) for c in json.load(fh).get("clubs", [])]
+    except (OSError, ValueError):
+        return []
+
+
+class NearClubs:
+    """Is a point within CLUB_REACH_MILES of any club? (1° buckets)."""
+
+    def __init__(self, pts: list[tuple[float, float]]):
+        self.grid: dict[tuple[int, int], list[tuple[float, float]]] = {}
+        for lat, lng in pts:
+            self.grid.setdefault((int(math.floor(lat)), int(math.floor(lng))), []).append((lat, lng))
+
+    def __call__(self, lat: float, lng: float) -> bool:
+        if not self.grid:
+            return True
+        cy, cx = int(math.floor(lat)), int(math.floor(lng))
+        lim = CLUB_REACH_MILES * 1609.344
+        return any(dist_m(lat, lng, a, b) < lim for dy in (-2, -1, 0, 1, 2) for dx in (-2, -1, 0, 1, 2)
+                   for a, b in self.grid.get((cy + dy, cx + dx), []))
+
+
+def route_spots(paths: list[list], near_club, spacing_km: float = ROUTE_SPACING_KM) -> list[tuple[float, float]]:
+    """Points every spacing_km along polylines ([[x, y], ...] in lng/lat), starting 0.5 km in from the
+    first vertex (usually where the road leaves pavement), kept only within reach of a club."""
+    out = []
+    for path in paths:
+        if len(path) < 2:
             continue
-        url = f"{FS_MVUM}/{layer['id']}"
-        fields, _ = arcgis_fields(url)
-        disp = [f for f in fields if "DISPERS" in f.upper()]
-        if not disp:
-            print(f"MVUM layer {layer['id']} ({layer.get('name')}): no dispersed-camping field", file=sys.stderr)
-            continue
-        field = disp[0]
-        where = f"{field} IS NOT NULL AND UPPER({field}) <> 'N' AND UPPER({field}) <> 'NO' AND {field} <> ''"
-        try:
-            feats = arcgis_query_all(url, where, extra={"maxAllowableOffset": "0.002"})
-        except Exception as e:  # noqa: BLE001
-            print(f"MVUM layer {layer['id']}: {e}", file=sys.stderr)
-            continue
-        print(f"MVUM layer {layer['id']} ({layer.get('name')}): {len(feats)} segments with {field}", file=sys.stderr)
+        next_at = 500.0
+        walked = 0.0
+        for (x1, y1), (x2, y2) in zip(path, path[1:]):
+            seg = dist_m(y1, x1, y2, x2)
+            while seg > 0 and walked + seg >= next_at:
+                f = (next_at - walked) / seg
+                lat, lng = y1 + (y2 - y1) * f, x1 + (x2 - x1) * f
+                if in_bounds(lat, lng) and near_club(lat, lng):
+                    out.append((lat, lng))
+                next_at += spacing_km * 1000
+            walked += seg
+    return out
+
+
+def thin_cells(items: list[tuple[float, float, dict]], cell: float = ROUTE_CELL_DEG) -> list[tuple[float, float, dict]]:
+    """Keep the first (best-ranked) item in each cell."""
+    seen, out = set(), []
+    for lat, lng, info in items:
+        k = (int(math.floor(lat / cell)), int(math.floor(lng / cell)))
+        if k not in seen:
+            seen.add(k)
+            out.append((lat, lng, info))
+    return out
+
+
+def from_blm_routes(clubs: list[tuple[float, float]]) -> list[dict]:
+    """Spots along BLM roads the field offices' travel management plans designate for public motorized
+    use, on routes that lie entirely on BLM land. BLM allows dispersed camping on most of its land for
+    up to 14 days, typically within about 300 ft of a designated route unless posted otherwise."""
+    near = NearClubs(clubs)
+    good = ("2wd low", "4wd low", "primitive road - 4wd low clearance", "unknown", "")
+    found: list[tuple[float, float, dict]] = []
+    for layer, limited in ((0, False), (1, True)):
+        where = ("PLAN_ACCESS_RSTRCT IN ('All','None') AND BLM_MILES > 0.3 AND BLM_MILES >= 0.9 * GIS_MILES "
+                 "AND (PLAN_OHV_ROUTE_DSGNTN IN ('Open','Limited') OR PLAN_OHV_ROUTE_DSGNTN IS NULL)")
+        feats = arcgis_query_all(f"{BLM_GTLF}/{layer}", where,
+                                 out_fields="ROUTE_PRMRY_NM,OBSRVE_ROUTE_USE_CLASS,OBSRVE_SRFCE_TYPE,ADMIN_ST,OHV_ROUTE_DSGNTN_LIM,TMP_ID",
+                                 extra={"maxAllowableOffset": "0.0005"})
+        kept = 0
         for f in feats:
             a = f.get("attributes") or {}
-            p = path_point(f)
-            if not p:
+            use = clean(a.get("OBSRVE_ROUTE_USE_CLASS")).lower()
+            if use not in good:
                 continue
-            rid = pick(a, "ID", "RTE_CN", "GIS_ID", "OBJECTID")
-            road = pick(a, "NAME", "ROADNAME", "ID")
-            forest = title(pick(a, "FORESTNAME", "ADMINORG_NAME", "FOREST"))
-            veh = []
-            if pick(a, "PASSENGERVEHICLE", "PASSENGER_VEHICLE").lower() in ("open", "yes"):
-                veh.append("passenger vehicles")
-            if pick(a, "HIGHCLEARANCEVEHICLE", "HIGH_CLEARANCE_VEHICLE").lower() in ("open", "yes"):
-                veh.append("high-clearance")
-            note = f"Dispersed camping allowed along this road ({pick(a, field)})"
-            if veh:
-                note += "; open to " + " & ".join(veh)
-            seasonal = pick(a, "SEASONAL", "PASSENGERVEHICLE_DATESOPEN", "PASSENGERVEHICLEDATESOPEN")
-            c = make_camp(f"mvum-{rid}", f"Dispersed camping along {title(road)}" if road else "Dispersed camping (forest road)",
-                          p[0], p[1], 1, "mvum", forest, "", seasonal, note)
-            if c:
-                camps.append(c)
+            surface = clean(a.get("OBSRVE_SRFCE_TYPE"))
+            rank = 0 if surface in ("Solid Surface", "Aggregate", "Natural Improved") else 1
+            info = {"road": title(clean(a.get("ROUTE_PRMRY_NM"))), "state": clean(a.get("ADMIN_ST")), "surface": surface,
+                    "limit": clean(a.get("OHV_ROUTE_DSGNTN_LIM")) if limited else "", "tmp": clean(a.get("TMP_ID")),
+                    "use": use, "rank": rank}
+            for lat, lng in route_spots((f.get("geometry") or {}).get("paths") or [], near):
+                found.append((lat, lng, info))
+                kept += 1
+        print(f"BLM GTLF layer {layer}: {len(feats)} public roads, {kept} candidate spots near clubs", file=sys.stderr)
+    found.sort(key=lambda t: t[2]["rank"])
+    camps = []
+    for lat, lng, i in thin_cells(found):
+        bits = [f"Designated {'(seasonal/limited) ' if i['limit'] else ''}BLM road" + (f" {i['road']}" if i["road"] else "")]
+        if i["surface"]:
+            bits.append(f"surface: {i['surface'].lower()}")
+        if i["limit"]:
+            bits.append(i["limit"].lower())
+        if i["use"] in ("unknown", ""):
+            bits.append("road condition not rated; check before driving in a car")
+        bits.append("BLM allows dispersed camping up to 14 days, usually within ~300 ft of the road; check the field office's travel plan and posted closures")
+        cid = f"blm-{lat:.3f}_{lng:.3f}"
+        c = make_camp(cid, f"BLM land along {i['road'] or 'a designated road'}", lat, lng, 3, "blm",
+                      f"BLM land, {i['state']}" if i["state"] else "BLM land", "", "", "; ".join(bits))
+        if c:
+            c["land"] = "Bureau of Land Management"
+            camps.append(c)
+    print(f"BLM: {len(camps)} spots along designated roads", file=sys.stderr)
     return camps
+
+
+def from_usfs_mvum(clubs: list[tuple[float, float]]) -> list[dict]:
+    """Spots along national forest roads the Motor Vehicle Use Map opens to passenger cars (maintenance
+    level 3+). Most national forests allow dispersed camping along such roads unless posted; the
+    forest's printed MVUM marks any corridor limits."""
+    near = NearClubs(clubs)
+    layer = f"{FS_MVUM}/1"
+    where = ("passengervehicle = 'open' AND (operationalmaintlevel LIKE '3%' OR operationalmaintlevel LIKE '4%') "
+             "AND (jurisdiction LIKE 'FS%' OR jurisdiction LIKE 'FOREST SERVICE%')")
+    feats = arcgis_query_all(layer, where, out_fields="name,id,forestname,districtname,surfacetype,seasonal,passengervehicle_datesopen",
+                             extra={"maxAllowableOffset": "0.0005"})
+    found = []
+    for f in feats:
+        a = f.get("attributes") or {}
+        surface = clean(a.get("surfacetype"))
+        info = {"road": title(clean(a.get("name")) or f"FR {clean(a.get('id'))}"), "forest": title(clean(a.get("forestname"))),
+                "district": title(clean(a.get("districtname"))), "surface": surface.split(" - ")[-1].lower() if surface else "",
+                "dates": clean(a.get("passengervehicle_datesopen")), "rank": 0 if surface.startswith(("AGG", "IMP", "P ", "AC")) else 1}
+        for lat, lng in route_spots((f.get("geometry") or {}).get("paths") or [], near):
+            found.append((lat, lng, info))
+    print(f"USFS MVUM: {len(feats)} passenger-car roads, {len(found)} candidate spots near clubs", file=sys.stderr)
+    found.sort(key=lambda t: t[2]["rank"])
+    camps = []
+    for lat, lng, i in thin_cells(found):
+        bits = [f"National forest road open to passenger cars ({i['road']})"]
+        if i["surface"]:
+            bits.append(f"surface: {i['surface']}")
+        season = season_from_dates(i["dates"])
+        if season and season != "Year-round":
+            bits.append(f"open to cars {season}")
+        bits.append("dispersed camping is usually allowed along it unless posted; the forest's Motor Vehicle Use Map shows any corridor limits")
+        c = make_camp(f"fsr-{lat:.3f}_{lng:.3f}", f"Along {i['road']}", lat, lng, 3, "fs-road",
+                      i["forest"], "", season, "; ".join(bits))
+        if c:
+            c["land"] = i["forest"]
+            camps.append(c)
+    print(f"USFS: {len(camps)} spots along passenger-car forest roads", file=sys.stderr)
+    return camps
+
+
+def season_from_dates(d: str) -> str:
+    """MVUM 'MM/DD-MM/DD' open dates -> 'May 15 – Oct 31'."""
+    m = re.match(r"^\s*(\d{1,2}/\d{1,2})\s*-\s*(\d{1,2}/\d{1,2})", d or "")
+    if not m:
+        return ""
+    a, b = norm_day(m.group(1)), norm_day(m.group(2))
+    if (a, b) == ("Jan 1", "Dec 31"):
+        return "Year-round"
+    return f"{a} – {b}" if a and b else ""
 
 
 # ---------------------------------------------------------------------------- OpenStreetMap
@@ -592,6 +710,8 @@ def in_developed(c: dict, grid) -> bool:
 
 
 OSRM = "https://router.project-osrm.org"
+# Spots on a designated dirt road: the road itself is the way in, so allow a longer stretch of it.
+ROUTE_SPOT_MAX_M = 5000
 
 
 def road_check(camps: list[dict], max_m: dict[int, float], batch: int = 100) -> tuple[list[dict], str]:
@@ -619,7 +739,8 @@ def road_check(camps: list[dict], max_m: dict[int, float], batch: int = 100) -> 
                 continue
             checked += 1
             c["road"] = int(round(d))
-            if d > max_m.get(c["tier"], 1e9):
+            limit = ROUTE_SPOT_MAX_M if c.get("src") in ("blm", "fs-road") else max_m.get(c["tier"], 1e9)
+            if d > limit:
                 dropped += 1
                 continue
             out.append(c)
@@ -753,9 +874,11 @@ def main() -> int:
             prev_camps = json.load(fh).get("camps", [])
     except (OSError, ValueError):
         pass
+    clubs = load_club_points(os.path.join(args.out_dir, "clubs.json"))
     parts, camps = [], []
     for label, fn in (("USFS dispersed camping areas", from_usfs_recreation),
-                      ("USFS MVUM dispersed-camping roads", from_usfs_mvum),
+                      ("BLM designated roads", lambda: from_blm_routes(clubs)),
+                      ("USFS passenger-car roads (MVUM)", lambda: from_usfs_mvum(clubs)),
                       ("OpenStreetMap (ODbL)", lambda: from_osm_files(args.osm_geojsonseq) if args.osm_geojsonseq
                        else from_osm(prev_camps))):
         try:

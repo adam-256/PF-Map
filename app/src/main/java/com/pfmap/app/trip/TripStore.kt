@@ -1,5 +1,6 @@
 package com.pfmap.app.trip
 
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import java.io.File
@@ -9,6 +10,7 @@ class TripStore(private val dir: File) {
     private val tripFile = File(dir, "trip.json")
     private val planFile = File(dir, "plan.json")
     private val routesFile = File(dir, "routes.json")
+    private val myCampsFile = File(dir, "my_camps.json")
     private val routesSer = MapSerializer(String.serializer(), RouteEntry.serializer())
 
     fun loadTrip(): Trip? = read(tripFile) { TripJson.decodeFromString(Trip.serializer(), it) }
@@ -16,6 +18,10 @@ class TripStore(private val dir: File) {
 
     fun loadPlan(): Plan? = read(planFile) { TripJson.decodeFromString(Plan.serializer(), it) }
     fun savePlan(p: Plan) = write(planFile, TripJson.encodeToString(Plan.serializer(), p))
+
+    /** Camp spots the user imported from their own files (kept only on this phone). */
+    fun loadMyCamps(): List<Camp> = read(myCampsFile) { TripJson.decodeFromString(ListSerializer(Camp.serializer()), it) }.orEmpty()
+    fun saveMyCamps(c: List<Camp>) = write(myCampsFile, TripJson.encodeToString(ListSerializer(Camp.serializer()), c))
 
     fun loadRoutes(): Map<String, RouteEntry> = read(routesFile) { TripJson.decodeFromString(routesSer, it) }.orEmpty()
     fun saveRoutes(m: Map<String, RouteEntry>) = write(routesFile, TripJson.encodeToString(routesSer, m))
