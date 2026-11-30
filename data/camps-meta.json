@@ -1,7 +1,7 @@
 {
-  "version": "336351d56aa7c987",
-  "generated": "2026-11-28T16:55:49Z",
-  "source": "USFS dispersed camping areas: 302; OpenStreetMap (ODbL): 3633; road-checked 3935, dropped 829 not drive-in",
-  "count": 2798,
-  "pipeline": 5
+  "version": "2ea6047bcf342f9e",
+  "generated": "2026-11-30T19:01:35Z",
+  "source": "USFS dispersed camping areas: 302; BLM designated roads: 1387; USFS passenger-car roads (MVUM): 4799; OpenStreetMap (ODbL): 3633; road-checked 10121, dropped 892 not drive-in",
+  "count": 8909,
+  "pipeline": 6
 }
