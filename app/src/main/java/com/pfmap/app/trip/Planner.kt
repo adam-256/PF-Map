@@ -460,14 +460,17 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             val minDays = IntArray(legs.size)
             for (i in legs.indices) {
                 if (legs[i].mode == LegMode.FIXED) { days[i] = legs[i].days; continue }
-                val f = fastest(i)
+                val f = fastest(i).let { bfs ->
+                    // When the rules can't all be met anyway, don't let a long chain of legal hops
+                    // (e.g. a big detour around a gap) beat a direct route with a few long days.
+                    if (soft && bfs > 0) minOf(bfs, estimateDays(i)) else bfs
+                }
                 if (f < 0) {
                     if (!soft) {
                         failure = "the leg to ${stops[i + 1].name} has a stretch with no camp within ${Planner.fmtMin(cap.toInt())} of the next"
                         return null
                     }
-                    val crow = Geo.miles(stops[i].pos, stops[i + 1].pos)
-                    minDays[i] = ceil(est(crow, 0) * 1.15 / cap).toInt().coerceAtLeast(1) + 1
+                    minDays[i] = estimateDays(i)
                 } else minDays[i] = f
                 days[i] = minDays[i]
             }
@@ -496,6 +499,12 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                 }
             }
             return days
+        }
+
+        /** Days for leg [i] from a distance estimate plus a day of slack (used when no legal chain exists). */
+        fun estimateDays(i: Int): Int {
+            val crow = Geo.miles(stops[i].pos, stops[i + 1].pos)
+            return ceil(est(crow, 0) * 1.15 / cap).toInt().coerceAtLeast(1) + 1
         }
 
         fun buildSpecs(legDays: IntArray): List<Spec> {
