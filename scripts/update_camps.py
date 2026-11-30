@@ -737,8 +737,6 @@ def in_developed(c: dict, grid) -> bool:
 
 PA_DCNR_CAMPING = "https://gis.dcnr.pa.gov/agsprod/rest/services/BOF/Camping/MapServer"
 NY_DEC_PRIMITIVE = "https://gisservices.dec.ny.gov/arcgis/rest/services/dil/dil_land_assets_prm_cmp/MapServer"
-PA_PERMIT_NOTE = ("Designated drive-in site in a Pennsylvania state forest. Motorized camping needs a state forest "
-                  "camping permit from DCNR; check the district's rules before you go.")
 
 
 def coded_values(info: dict, field: str) -> dict:
@@ -777,18 +775,31 @@ def from_pa_dcnr() -> list[dict]:
             raw = str(a.get(typ, ""))
             if "motor" not in labels.get(raw, raw).lower():
                 continue
+            if pick(a, "ShowOnPublicMap").lower() in ("n", "no", "0", "false"):
+                continue
             p = point_of(f, a)
             if not p:
                 continue
-            forest = title(pick(a, "FOREST", "FOREST_NAME", "SF_NAME", "DISTRICT_NAME", "DISTRICT"))
+            forest = title(pick(a, "ParkResForestName", "FOREST", "FOREST_NAME", "SF_NAME"))
             if forest and "forest" not in forest.lower():
                 forest += " State Forest"
-            num = pick(a, "SITE_NUM", "SITE_NUMBER", "SITE_NO", "SITE", "NUMBER", "OBJECTID")
-            name = title(pick(a, "SITE_NAME", "NAME", "CAMPSITE", "LOCATION")) or f"Motorized campsite {num}".strip()
-            c = make_camp(f"pa-{pick(a, 'OBJECTID') or num}", name, p[0], p[1], 1, "pa-sf", forest,
-                          "https://www.dcnr.pa.gov/StateForests/ThingsToDo/Camping/Pages/default.aspx", "", PA_PERMIT_NOTE)
+            district = pick(a, "DistrictNumber")
+            land = forest or (f"PA state forest district {district}" if district else "Pennsylvania state forest")
+            site = pick(a, "Name", "SITE_NAME", "NAME")
+            area = pick(a, "CampingArea")
+            area = "" if area.lower() in ("none", "null") else title(area)
+            name = " · ".join(x for x in (area, f"site {site}" if site else "") if x) or "Motorized campsite"
+            extras = []
+            if pick(a, "TrailerAccess").lower() in ("y", "yes", "1", "true"):
+                extras.append("trailer access")
+            n = pick(a, "NumberVehicles")
+            if n and n not in ("0", "None"):
+                extras.append(f"{n} vehicles")
+            note = "PA state forest motorized site; needs a DCNR state forest camping permit" + (f" ({', '.join(extras)})" if extras else "") + "."
+            c = make_camp(f"pa-{pick(a, 'OBJECTID') or site}", f"{land.replace(' State Forest', ' SF')} {name}".strip(), p[0], p[1], 1, "pa-sf", land,
+                          "https://www.dcnr.pa.gov/StateForests/ThingsToDo/Camping/Pages/default.aspx", "", note)
             if c:
-                c["land"] = forest
+                c["land"] = land
                 camps.append(c)
                 kept += 1
         print(f"PA DCNR {url}: {kept} motorized of {len(feats)} designated campsites", file=sys.stderr)
@@ -802,16 +813,21 @@ def from_ny_dec() -> list[dict]:
         feats = arcgis_query_all(url, "1=1")
         for f in feats:
             a = f.get("attributes") or {}
+            if pick(a, "PUBLICUSE").lower() in ("n", "no", "0", "false"):
+                continue
             p = point_of(f, a)
             if not p:
                 continue
-            unit = title(pick(a, "UNIT_NAME", "UNIT", "FACILITY", "STATE_LAND", "LAND_NAME", "PROPERTY", "ASSET_UNIT"))
-            name = title(pick(a, "ASSET_NAME", "SITE_NAME", "NAME", "FEATURE_NAME", "LABEL")) or "Primitive campsite"
+            unit = title(pick(a, "FACILITY", "UNIT_NAME", "STATE_LAND", "LAND_NAME", "PROPERTY"))
+            name = title(pick(a, "NAME", "ASSET_NAME", "SITE_NAME", "LABEL"))
+            num = pick(a, "ASSET_NUM", "FACILITY_NO")
+            if not name or name.lower() in ("primitive campsite", "campsite", "none"):
+                name = f"Campsite {num}".strip() if num else "Primitive campsite"
             if NOT_CAMPING.search(name) or re.search(r"lean[- ]?to|shelter", name, re.I):
                 continue
-            c = make_camp(f"ny-{pick(a, 'OBJECTID', 'ASSET_ID', 'ID')}", name, p[0], p[1], 2, "ny-dec", unit,
+            c = make_camp(f"ny-{pick(a, 'ASSET_UID', 'OBJECTID')}", f"{unit} · {name}" if unit else name, p[0], p[1], 2, "ny-dec", unit,
                           "https://dec.ny.gov/things-to-do/camping-primitive", "",
-                          "NYS DEC designated primitive site: free, no permit for up to 3 nights; look for the yellow 'Camp Here' disk.")
+                          "NYS DEC designated site: free, no permit up to 3 nights; camp at the yellow 'Camp Here' disk.")
             if c:
                 c["land"] = unit
                 camps.append(c)
