@@ -72,7 +72,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.location.Geocoder
 import com.pfmap.app.data.Club
+import com.pfmap.app.data.Settings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 
@@ -93,6 +98,7 @@ fun MainScreen(vm: MapViewModel, onOpenTrip: () -> Unit = {}) {
     var locationEnabled by remember { mutableStateOf(hasLocationPermission()) }
     var flyToUserWhenKnown by rememberSaveable { mutableStateOf(true) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var addAt by remember { mutableStateOf<Pair<Double, Double>?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted.values.any { it }) {
@@ -130,6 +136,7 @@ fun MainScreen(vm: MapViewModel, onOpenTrip: () -> Unit = {}) {
             onClubTapped = { id -> state.clubs.firstOrNull { it.id == id }?.let { vm.select(it); flyToClub(it) } },
             onMapTapped = { focus.clearFocus() },
             onUserLocation = vm::setUserLocation,
+            onMapLongPressed = { lat, lng -> addAt = lat to lng },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -263,8 +270,17 @@ fun MainScreen(vm: MapViewModel, onOpenTrip: () -> Unit = {}) {
                 userLocation = state.userLocation,
                 onOpenSettings = { showSettings = true },
                 onRetryGoogle = vm::retryGoogle,
+                onRemoveCustom = if (club.id.startsWith(Settings.CUSTOM_PREFIX)) ({ vm.removeCustomClub(club.id) }) else null,
             )
         }
+    }
+
+    addAt?.let { (lat, lng) ->
+        AddClubDialog(lat, lng, onAdd = { name, city, st ->
+            val club = vm.addCustomClub(name, lat, lng, city, st)
+            addAt = null
+            vm.select(club)
+        }, onDismiss = { addAt = null })
     }
 
     if (showSettings) {
@@ -306,6 +322,10 @@ private fun SettingsDialog(state: UiState, onSaveKey: (String) -> Unit, onCheckU
                 )
                 TextButton(onClick = onCheckUpdates) { Text("Check for updates now") }
                 Text(
+                    "Missing a club? Long-press its spot on the map to add it. Added clubs stay on this phone and are used by the trip planner.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
                     "Map © OpenFreeMap, © OpenStreetMap contributors. Club data from All the Places / OpenStreetMap. " +
                         "Not affiliated with Planet Fitness.",
                     style = MaterialTheme.typography.labelSmall,
@@ -317,3 +337,55 @@ private fun SettingsDialog(state: UiState, onSaveKey: (String) -> Unit, onCheckU
         dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }
+
+/** Confirms adding a Planet Fitness at a long-pressed spot, with the town filled in when the phone can look it up. */
+@Composable
+private fun AddClubDialog(lat: Double, lng: Double, onAdd: (String, String, String) -> Unit, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    var city by remember { mutableStateOf("") }
+    var state by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("Planet Fitness") }
+    LaunchedEffect(lat, lng) {
+        val place = withContext(Dispatchers.IO) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                if (Geocoder.isPresent()) Geocoder(ctx, Locale.US).getFromLocation(lat, lng, 1)?.firstOrNull() else null
+            }.getOrNull()
+        }
+        place?.let { a ->
+            city = a.locality ?: a.subAdminArea ?: ""
+            state = STATE_CODES[a.adminArea?.lowercase()] ?: ""
+            if (name == "Planet Fitness" && city.isNotEmpty()) name = "Planet Fitness $city"
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add a missing club here?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "For a Planet Fitness that isn't on the map. It's saved on this phone, shows on the map, and the trip planner can use it.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                Text(String.format(Locale.US, "%.5f, %.5f", lat, lng), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onAdd(name, city, state) }) { Text("Add club") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+private val STATE_CODES = mapOf(
+    "alabama" to "AL", "alaska" to "AK", "arizona" to "AZ", "arkansas" to "AR", "california" to "CA", "colorado" to "CO",
+    "connecticut" to "CT", "delaware" to "DE", "district of columbia" to "DC", "florida" to "FL", "georgia" to "GA",
+    "hawaii" to "HI", "idaho" to "ID", "illinois" to "IL", "indiana" to "IN", "iowa" to "IA", "kansas" to "KS",
+    "kentucky" to "KY", "louisiana" to "LA", "maine" to "ME", "maryland" to "MD", "massachusetts" to "MA",
+    "michigan" to "MI", "minnesota" to "MN", "mississippi" to "MS", "missouri" to "MO", "montana" to "MT",
+    "nebraska" to "NE", "nevada" to "NV", "new hampshire" to "NH", "new jersey" to "NJ", "new mexico" to "NM",
+    "new york" to "NY", "north carolina" to "NC", "north dakota" to "ND", "ohio" to "OH", "oklahoma" to "OK",
+    "oregon" to "OR", "pennsylvania" to "PA", "rhode island" to "RI", "south carolina" to "SC", "south dakota" to "SD",
+    "tennessee" to "TN", "texas" to "TX", "utah" to "UT", "vermont" to "VT", "virginia" to "VA", "washington" to "WA",
+    "west virginia" to "WV", "wisconsin" to "WI", "wyoming" to "WY", "puerto rico" to "PR",
+)

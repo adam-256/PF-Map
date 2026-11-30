@@ -49,6 +49,22 @@ jobs:
             echo "RELEASE_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
           fi
 
+      - name: Channel
+        id: channel
+        env:
+          BRANCH: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # The default branch publishes "latest". Any other branch publishes "preview", and that
+          # build reads club/camp data committed to its own branch, so the two never overwrite each other.
+          if [ "$BRANCH" = "$DEFAULT_BRANCH" ]; then
+            echo "release=latest" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=preview" >> "$GITHUB_OUTPUT"
+            echo "PF_DATA_BRANCH=$BRANCH" >> "$GITHUB_ENV"
+          fi
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+
       - name: Unit tests + release APK
         env:
           BUILD_NUMBER: ${{ github.run_number }}
@@ -74,6 +90,7 @@ jobs:
           path: pf-map-${{ steps.apk.outputs.version }}.apk
 
       - name: Publish "latest" release
+        if: steps.channel.outputs.release == 'latest'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -89,3 +106,20 @@ jobs:
             gh release create latest --title "PF Map ${{ steps.apk.outputs.version }}" --notes "$notes" --target "$GITHUB_SHA" --latest
           fi
           gh release upload latest pf-map.apk "pf-map-${{ steps.apk.outputs.version }}.apk" --clobber
+
+      - name: Publish "preview" release
+        if: steps.channel.outputs.release == 'preview'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.channel.outputs.branch }}
+        run: |
+          cp pf-map.apk pf-map-preview.apk
+          notes="Preview build of branch \`$BRANCH\` · PF Map ${{ steps.apk.outputs.version }} · built from \`${GITHUB_SHA::7}\`. Not overwritten by the daily club-list rebuild of \`latest\`.
+
+          **Install:** download \`pf-map-preview.apk\` on your Android phone and open it. It installs over the regular app and keeps its saved data."
+          if gh release view preview >/dev/null 2>&1; then
+            gh release edit preview --title "PF Map preview ${{ steps.apk.outputs.version }}" --notes "$notes" --prerelease
+          else
+            gh release create preview --title "PF Map preview ${{ steps.apk.outputs.version }}" --notes "$notes" --target "$GITHUB_SHA" --prerelease --latest=false
+          fi
+          gh release upload preview pf-map-preview.apk --clobber

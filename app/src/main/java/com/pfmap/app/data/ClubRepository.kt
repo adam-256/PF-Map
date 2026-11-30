@@ -28,7 +28,13 @@ class ClubRepository(private val context: Context) {
     private val cacheFile = File(context.filesDir, "clubs.json")
     private val repo = BuildConfig.DATA_REPO
 
-    private val sources = listOf(
+    private val sources = if (BuildConfig.DATA_BRANCH.isNotEmpty()) {
+        // Preview build: the list committed to its own branch, so it never mixes with the main app's data.
+        listOf(
+            "https://raw.githubusercontent.com/$repo/${BuildConfig.DATA_BRANCH}/data/clubs-meta.json" to
+                "https://raw.githubusercontent.com/$repo/${BuildConfig.DATA_BRANCH}/data/clubs.json",
+        )
+    } else listOf(
         // GitHub release asset: works regardless of branch names.
         "https://github.com/$repo/releases/download/clubs-data/clubs-meta.json" to
             "https://github.com/$repo/releases/download/clubs-data/clubs.json",

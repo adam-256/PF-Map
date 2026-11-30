@@ -16,6 +16,8 @@ fun prop(name: String, default: String = ""): String =
 // "owner/repo" whose GitHub release "clubs-data" hosts the latest club list.
 val dataRepo = prop("PF_DATA_REPO", System.getenv("GITHUB_REPOSITORY") ?: "adam-256/pf-map")
 val buildNumber = prop("BUILD_NUMBER", "1").toInt()
+// Preview builds of a feature branch read data committed to that branch instead of the shared releases.
+val dataBranch = prop("PF_DATA_BRANCH", "")
 
 android {
     namespace = "com.pfmap.app"
@@ -29,6 +31,7 @@ android {
         versionName = "1.0.$buildNumber"
 
         buildConfigField("String", "DATA_REPO", "\"$dataRepo\"")
+        buildConfigField("String", "DATA_BRANCH", "\"$dataBranch\"")
         // Optional build-time Google Places API key (can also be entered in-app under Settings).
         buildConfigField("String", "PLACES_API_KEY", "\"${prop("PLACES_API_KEY")}\"")
     }

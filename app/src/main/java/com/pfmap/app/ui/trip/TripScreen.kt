@@ -96,6 +96,7 @@ fun TripScreen(vm: TripViewModel, onBack: () -> Unit) {
     val listState = rememberLazyListState()
 
     BackHandler { if (s.selectedDay != null) vm.select(null) else onBack() }
+    LaunchedEffect(Unit) { vm.refreshCustomClubs() }
 
     LaunchedEffect(s.message, s.diff) {
         val m = listOfNotNull(s.message, s.diff).joinToString(" · ")

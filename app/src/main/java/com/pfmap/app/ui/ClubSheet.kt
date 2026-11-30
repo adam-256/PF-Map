@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Map
@@ -65,6 +66,7 @@ fun ClubDetails(
     userLocation: Location?,
     onOpenSettings: () -> Unit,
     onRetryGoogle: () -> Unit,
+    onRemoveCustom: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val place = (google as? GoogleState.Loaded)?.place
@@ -116,6 +118,10 @@ fun ClubDetails(
             }
             AssistChip(onClick = { Launch.share(ctx, club) }, label = { Text("Share") },
                 leadingIcon = { Icon(Icons.Filled.Share, null, Modifier.size(18.dp)) })
+            if (onRemoveCustom != null) {
+                AssistChip(onClick = onRemoveCustom, label = { Text("Added by you · Remove") },
+                    leadingIcon = { Icon(Icons.Filled.Delete, null, Modifier.size(18.dp)) })
+            }
         }
 
         val hours = Hours.humanize(club.hours)

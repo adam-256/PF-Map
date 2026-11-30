@@ -19,7 +19,12 @@ class CampRepository(private val context: Context) {
     private val cacheFile = File(context.filesDir, "camps.json")
     private val repo = BuildConfig.DATA_REPO
 
-    private val sources = listOf(
+    private val sources = if (BuildConfig.DATA_BRANCH.isNotEmpty()) {
+        listOf(
+            "https://raw.githubusercontent.com/$repo/${BuildConfig.DATA_BRANCH}/data/camps-meta.json" to
+                "https://raw.githubusercontent.com/$repo/${BuildConfig.DATA_BRANCH}/data/camps.json",
+        )
+    } else listOf(
         "https://github.com/$repo/releases/download/camps-data/camps-meta.json" to
             "https://github.com/$repo/releases/download/camps-data/camps.json",
         "https://raw.githubusercontent.com/$repo/HEAD/data/camps-meta.json" to

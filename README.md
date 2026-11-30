@@ -15,6 +15,7 @@ An Android app that shows every Planet Fitness club in the U.S. on one interacti
 - **Search.** You can search by city, state (code or full name), ZIP or street. Results are sorted nearest-first once your location is known.
 - **My location and nearest club.** One button centers the map on you, and a second jumps straight to the closest club.
 - **Trip planner.** Plans a multi-week road trip in which every morning starts at a Planet Fitness and every night ends at a drive-in dispersed camp, within a daily driving limit, and lets you change any part of it. See [Trip planner](#trip-planner).
+- **Add a missing club.** Long-press any spot on the map to add a Planet Fitness the public data lacks. It stays on your phone, shows on the map, and the trip planner uses it.
 - **Club list updates on every startup.** The app shows its saved list right away, then downloads a small manifest of about 200 bytes. It fetches the full list only when the content hash has changed, and then tells you how many clubs were added or removed. Offline, it keeps using the saved list.
 
 ## Trip planner
@@ -71,15 +72,18 @@ Dispersed camping rules vary by forest and season, so always check local orders,
 
 planetfitness.com/clubs is behind a Cloudflare bot wall, so the app doesn't scrape it. Instead, [`scripts/update_clubs.py`](scripts/update_clubs.py) builds `data/clubs.json` from open datasets that already track the official club pages:
 
-1. **[All the Places](https://www.alltheplaces.xyz/)** (CC0) is the main source. Its `planet_fitness_us` spider crawls planetfitness.com/clubs every week. The script uses the newest complete run and goes back through older runs if the latest one is short.
-2. **OpenStreetMap** (ODbL) is used only if All the Places fails. The script takes every U.S. feature tagged `brand:wikidata=Q7201095`.
+1. **[All the Places](https://www.alltheplaces.xyz/)** (CC0) is the main source. Its `planet_fitness_us` spider crawls planetfitness.com/clubs every week. Cloudflare cuts those crawls short, so they reach only about 1,900 clubs, even with the script merging the last ten weeks of runs.
+2. **[Overture Maps](https://overturemaps.org/) places** (CDLA-Permissive-2.0) fill most of the gap, adding about 1,000 clubs, Cortland, NY among them. Overture merges Meta and Microsoft place data and tags each chain location with its brand's Wikidata id. The script reads the latest release's GeoParquet straight from Overture's public S3 bucket, and only the row groups that cover the Americas.
+3. **OpenStreetMap** (ODbL) adds the few that are left: every U.S. feature tagged `brand:wikidata=Q7201095`.
+
+A club from a later source counts as one the list already has when it shares the club-page id, lies within 600 m, or lies within 2 km in the same town without a conflicting street number. This stops the same gym appearing twice, for example as "Oswego" and "City of Oswego". If a club is still missing, long-press its spot on the map to add it on your phone.
 
 The script refuses to publish a list that is suspiciously small (fewer than 1,800 clubs).
 
 | Workflow | When it runs | What it does |
 |---|---|---|
-| **Update club list** (`update-clubs.yml`) | Daily, and on demand | Rebuilds `data/clubs.json`, commits it if it changed, and publishes it to the `clubs-data` release. The app polls that release. |
-| **Build APK** (`build-apk.yml`) | Every push, and after each club-list update | Runs the unit tests, builds a signed release APK with the current snapshot bundled in, and publishes it to the `latest` release. |
+| **Update club list** (`update-clubs.yml`) | Daily, and on demand | Rebuilds `data/clubs.json` and commits it if it changed. On the default branch it also publishes it to the `clubs-data` release, which the app polls. |
+| **Build APK** (`build-apk.yml`) | Every push, and after each club-list update | Runs the unit tests and builds a signed release APK with the current snapshot bundled in. A default-branch build publishes it to the `latest` release. Any other branch publishes to the `preview` pre-release (`pf-map-preview.apk`), and that build reads data from its own branch. A feature branch therefore never overwrites the app everyone installs, and the daily rebuild never overwrites the preview. |
 
 On every startup the app checks these sources in order:
 

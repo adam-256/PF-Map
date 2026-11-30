@@ -8,6 +8,7 @@ import com.pfmap.app.data.AppJson
 import com.pfmap.app.data.Club
 import com.pfmap.app.data.ClubRepository
 import com.pfmap.app.data.Http
+import com.pfmap.app.data.Settings
 import com.pfmap.app.trip.Alternative
 import com.pfmap.app.trip.Camp
 import com.pfmap.app.trip.CampRepository
@@ -90,7 +91,7 @@ class TripViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val campsFile = campsRepo.loadLocal()
             val clubsFile = clubsRepo.loadLocal()
-            setData(campsFile?.camps.orEmpty(), clubsFile?.clubs.orEmpty(), campsFile?.source.orEmpty())
+            setData(campsFile?.camps.orEmpty(), clubsWithCustom(clubsFile?.clubs.orEmpty()), campsFile?.source.orEmpty())
             times.recalibrate()
             val today = Dates.fromEpochMillis(System.currentTimeMillis())
             val trip = store.loadTrip() ?: DefaultTrip.create(today).also { store.saveTrip(it) }
@@ -104,11 +105,30 @@ class TripViewModel(app: Application) : AndroidViewModel(app) {
             if (!valid) replan()
             // Refresh the camp list in the background; re-plan only if it actually changed.
             campsRepo.checkForUpdate(campsFile)?.let { newer ->
-                setData(newer.camps, clubsFile?.clubs.orEmpty(), newer.source)
+                setData(newer.camps, clubsWithCustom(clubsFile?.clubs.orEmpty()), newer.source)
                 toast("Camp list updated · ${newer.camps.size} camps")
                 replan()
             }
         }
+    }
+
+    private var publishedClubs: List<Club> = emptyList()
+    private var customIds: Set<String> = emptySet()
+
+    private fun clubsWithCustom(published: List<Club>): List<Club> {
+        publishedClubs = published
+        val custom = Settings(getApplication()).customClubs
+        customIds = custom.mapTo(HashSet()) { it.id }
+        return Settings.withCustom(published, custom)
+    }
+
+    /** Picks up clubs added on the map (long-press) since the planner loaded, and re-plans if any changed. */
+    fun refreshCustomClubs() {
+        val d = data ?: return
+        val now = Settings(getApplication()).customClubs.mapTo(HashSet()) { it.id }
+        if (now == customIds) return
+        setData(d.camps, clubsWithCustom(publishedClubs), _ui.value.campSource)
+        replan()
     }
 
     private fun setData(camps: List<Camp>, clubs: List<Club>, source: String) {

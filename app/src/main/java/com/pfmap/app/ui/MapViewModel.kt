@@ -39,8 +39,10 @@ data class UiState(
     val results: List<Club> = emptyList(),
     val userLocation: Location? = null,
     val apiKey: String = "",
+    val custom: List<Club> = emptyList(),
 ) {
-    val clubs: List<Club> get() = data?.clubs.orEmpty()
+    /** Computed once per state so the map only re-renders when the list really changes. */
+    val clubs: List<Club> by lazy { Settings.withCustom(data?.clubs.orEmpty(), custom) }
 }
 
 class MapViewModel(app: Application) : AndroidViewModel(app) {
@@ -50,7 +52,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private var googleJob: Job? = null
     private var statusJob: Job? = null
 
-    private val _state = MutableStateFlow(UiState(apiKey = settings.placesApiKey))
+    private val _state = MutableStateFlow(UiState(apiKey = settings.placesApiKey, custom = settings.customClubs))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     init {
@@ -69,7 +71,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 is UpdateResult.UpToDate ->
                     showStatus(Status("Club list up to date · ${fmt(r.file.clubs.size)} clubs"))
                 is UpdateResult.Updated -> {
-                    _state.update { s -> s.copy(data = r.file, results = search(s.query, r.file.clubs, s.userLocation)) }
+                    _state.update { s -> s.copy(data = r.file).let { n -> n.copy(results = search(s.query, n.clubs, s.userLocation)) } }
                     val diff = buildList {
                         if (r.added > 0) add("+${fmt(r.added)} new")
                         if (r.removed > 0) add("−${fmt(r.removed)} closed")
@@ -123,6 +125,22 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setUserLocation(loc: Location) =
         _state.update { it.copy(userLocation = loc, results = search(it.query, it.clubs, loc)) }
+
+    /** Adds a club the published list is missing, at the long-pressed spot. */
+    fun addCustomClub(name: String, lat: Double, lng: Double, city: String, state: String): Club {
+        val club = Club(
+            id = "${Settings.CUSTOM_PREFIX}${System.currentTimeMillis()}",
+            name = name.trim().ifEmpty { "Planet Fitness" }, city = city, state = state, lat = lat, lng = lng,
+        )
+        settings.customClubs = settings.customClubs + club
+        _state.update { it.copy(custom = settings.customClubs) }
+        return club
+    }
+
+    fun removeCustomClub(id: String) {
+        settings.customClubs = settings.customClubs.filterNot { it.id == id }
+        _state.update { it.copy(custom = settings.customClubs, selected = if (it.selected?.id == id) null else it.selected) }
+    }
 
     fun setApiKey(key: String) {
         settings.placesApiKey = key

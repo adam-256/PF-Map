@@ -94,6 +94,7 @@ fun ClubMap(
     onClubTapped: (String) -> Unit,
     onMapTapped: () -> Unit,
     onUserLocation: (Location) -> Unit,
+    onMapLongPressed: (Double, Double) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -108,6 +109,7 @@ fun ClubMap(
     var fontStack by remember { mutableStateOf(arrayOf("Noto Sans Bold")) }
     val tapped by rememberUpdatedState(onClubTapped)
     val tappedEmpty by rememberUpdatedState(onMapTapped)
+    val longPressed by rememberUpdatedState(onMapLongPressed)
     val userLoc by rememberUpdatedState(onUserLocation)
 
     // Forward the host lifecycle to the MapView.
@@ -152,6 +154,7 @@ fun ClubMap(
             }
             load(STYLE_PRIMARY)
 
+            m.addOnMapLongClickListener { ll -> longPressed(ll.latitude, ll.longitude); true }
             m.addOnMapClickListener { latLng ->
                 val p: PointF = m.projection.toScreenLocation(latLng)
                 val r = 14f * density.density
