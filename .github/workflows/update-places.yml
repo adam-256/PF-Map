@@ -3,6 +3,7 @@ name: Update places catalog
 # Builds data/places.json.gz: named natural features worth a stop (rock formations, gorges, waterfalls,
 # mossy old growth, meadows, overlooks, old quarries...) classified by the same Kotlin code the agent
 # and the app run, with fame and descriptions from Wikidata. Published as the "places-data" release.
+# The four US regions are extracted in parallel, each cached for the week.
 on:
   schedule:
     - cron: "17 8 * * 2" # weekly, a day after the camp list
@@ -22,9 +23,60 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  update:
+  extract:
     runs-on: ubuntu-latest
-    timeout-minutes: 170
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        region: [us-northeast, us-midwest, us-south, us-west]
+    steps:
+      - name: Week number
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Cached extract
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/osm/${{ matrix.region }}.geojsonseq
+          key: osm-places-${{ matrix.region }}-${{ steps.week.outputs.week }}
+
+      - name: Extract named natural features (Geofabrik + osmium)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get install -y -qq osmium-tool >/dev/null
+          mkdir -p "$RUNNER_TEMP/osm"
+          region=${{ matrix.region }}
+          pbf="$RUNNER_TEMP/osm/$region.osm.pbf"
+          curl -fsSL --retry 3 -o "$pbf" "https://download.geofabrik.de/north-america/$region-latest.osm.pbf"
+          osmium tags-filter "$pbf" \
+            nwr/waterway=waterfall \
+            nwr/natural=waterfall,cliff,bare_rock,rock,stone,arch,rock_shelter,cave_entrance,gorge,blockfield,boulder,scree,valley,peak,grassland,heath,wetland \
+            nwr/tourism=viewpoint,attraction nwr/leisure=nature_reserve,park nwr/boundary=protected_area \
+            nwr/landuse=meadow,quarry nwr/historic=quarry,ruins,furnace,charcoal_pile,lime_kiln,mine \
+            nwr/old_growth=yes nwr/geological w/covered=yes \
+            -o "$RUNNER_TEMP/osm/1.osm.pbf" --overwrite
+          rm -f "$pbf"
+          # Only named features become places.
+          osmium tags-filter "$RUNNER_TEMP/osm/1.osm.pbf" nwr/name -o "$RUNNER_TEMP/osm/2.osm.pbf" --overwrite
+          osmium export "$RUNNER_TEMP/osm/2.osm.pbf" -f geojsonseq -a type,id -o "$RUNNER_TEMP/osm/$region.part" --overwrite
+          mv "$RUNNER_TEMP/osm/$region.part" "$RUNNER_TEMP/osm/$region.geojsonseq"
+          rm -f "$RUNNER_TEMP/osm/1.osm.pbf" "$RUNNER_TEMP/osm/2.osm.pbf"
+          echo "$region: $(wc -l < "$RUNNER_TEMP/osm/$region.geojsonseq") features, $(du -h "$RUNNER_TEMP/osm/$region.geojsonseq" | cut -f1)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: places-${{ matrix.region }}
+          path: ${{ runner.temp }}/osm/${{ matrix.region }}.geojsonseq
+          retention-days: 3
+          compression-level: 6
+
+  build:
+    needs: extract
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -35,57 +87,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Week number
-        id: week
-        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-
-      - name: Cached OpenStreetMap extract
-        id: osmcache
-        uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: ${{ runner.temp }}/osm/*.geojsonseq
-          key: osm-places-full-${{ steps.week.outputs.week }}
-          restore-keys: |
-            osm-places-partial-${{ steps.week.outputs.week }}-
-
-      - name: Extract named natural features (Geofabrik + osmium)
-        id: extract
-        if: steps.osmcache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        timeout-minutes: 120
-        run: |
-          sudo apt-get install -y -qq osmium-tool >/dev/null
-          mkdir -p "$RUNNER_TEMP/osm"
-          for region in us-northeast us-midwest us-south us-west; do
-            if [ -s "$RUNNER_TEMP/osm/$region.geojsonseq" ]; then echo "$region: cached"; continue; fi
-            pbf="$RUNNER_TEMP/osm/$region.osm.pbf"
-            curl -fsSL --retry 3 -o "$pbf" "https://download.geofabrik.de/north-america/$region-latest.osm.pbf" || { echo "::warning::$region download failed"; continue; }
-            osmium tags-filter "$pbf" \
-              nwr/waterway=waterfall \
-              nwr/natural=waterfall,cliff,bare_rock,rock,stone,arch,rock_shelter,cave_entrance,gorge,blockfield,boulder,scree,valley,peak,grassland,heath,wetland \
-              nwr/tourism=viewpoint,attraction nwr/leisure=nature_reserve,park nwr/boundary=protected_area \
-              nwr/landuse=meadow,quarry nwr/historic=quarry,ruins,furnace,charcoal_pile,lime_kiln,mine \
-              nwr/old_growth=yes nwr/geological w/covered=yes \
-              -o "$RUNNER_TEMP/osm/$region-1.osm.pbf" --overwrite
-            # Only named features become places.
-            osmium tags-filter "$RUNNER_TEMP/osm/$region-1.osm.pbf" nwr/name -o "$RUNNER_TEMP/osm/$region-2.osm.pbf" --overwrite
-            osmium export "$RUNNER_TEMP/osm/$region-2.osm.pbf" -f geojsonseq -a type,id -o "$RUNNER_TEMP/osm/$region.part" --overwrite
-            mv "$RUNNER_TEMP/osm/$region.part" "$RUNNER_TEMP/osm/$region.geojsonseq"
-            rm -f "$pbf" "$RUNNER_TEMP/osm/$region-1.osm.pbf" "$RUNNER_TEMP/osm/$region-2.osm.pbf"
-            echo "$region: $(wc -l < "$RUNNER_TEMP/osm/$region.geojsonseq") features"
-          done
-
-      - name: Count extracted regions
-        id: regions
-        run: echo "n=$(ls "$RUNNER_TEMP"/osm/*.geojsonseq 2>/dev/null | wc -l)" >> "$GITHUB_OUTPUT"
-
-      - name: Save OpenStreetMap extract for this week's later runs
-        if: steps.osmcache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/osm/*.geojsonseq
-          key: ${{ steps.regions.outputs.n == '4' && format('osm-places-full-{0}', steps.week.outputs.week) || format('osm-places-partial-{0}-{1}', steps.week.outputs.week, github.run_id) }}
+          pattern: places-*
+          path: ${{ runner.temp }}/osm
+          merge-multiple: true
 
       - name: Month
         id: month
@@ -100,11 +106,18 @@ jobs:
 
       - name: Build places catalog
         run: |
-          if [ "${{ steps.regions.outputs.n }}" != "4" ]; then
-            echo "::warning::Only ${{ steps.regions.outputs.n }} of 4 regions extracted; not replacing the catalog."
-            exit 0
+          files=$(ls "$RUNNER_TEMP"/osm/*.geojsonseq 2>/dev/null || true)
+          n=$(echo "$files" | grep -c geojsonseq || true)
+          echo "Regions extracted: $n"
+          if [ "$n" -eq 0 ]; then echo "::error::No regions extracted"; exit 1; fi
+          min=20000
+          if [ "$n" -lt 4 ]; then
+            # A partial catalog is only better than none at all.
+            if [ -f data/places.json.gz ]; then echo "::warning::Only $n of 4 regions; keeping the current catalog."; exit 0; fi
+            echo "::warning::Only $n of 4 regions; publishing a partial first catalog."
+            min=2000
           fi
-          ./gradlew --no-daemon -q :agent:run --args="build-places --out $RUNNER_TEMP/places.json.gz --cache $RUNNER_TEMP/wikidata --min-count 20000 $(ls "$RUNNER_TEMP"/osm/*.geojsonseq | tr '\n' ' ')"
+          ./gradlew --no-daemon -q :agent:run --args="build-places --out $RUNNER_TEMP/places.json.gz --cache $RUNNER_TEMP/wikidata --min-count $min $(echo $files | tr '\n' ' ')"
           # Replace the committed file only when the places themselves changed (not just the date).
           new=$(zcat "$RUNNER_TEMP/places.json.gz" | jq -c .places | sha1sum | cut -c1-40)
           old=$( [ -f data/places.json.gz ] && zcat data/places.json.gz | jq -c .places | sha1sum | cut -c1-40 || echo none)
