@@ -1,8 +1,30 @@
-# PF Map
+# Cloud Wandering
 
-An Android app that shows every Planet Fitness club in the U.S. on one interactive map.
+A road-trip planner for people who live out of their car for a while: every night at a drive-in dispersed camp, every morning at a Planet Fitness, and the day spent on places picked for your taste. It started as **PF Map**, a map of every Planet Fitness, and that map is still the home screen.
 
-**Download:** [`pf-map.apk`](https://github.com/adam-256/pf-map/releases/download/latest/pf-map.apk). Open it on your phone and allow installs from your browser when Android asks.
+There are three ways in:
+
+- **The Android app**, with the club map, the trip planner and calendar export. **Download:** [`pf-map.apk`](https://github.com/adam-256/pf-map/releases/download/latest/pf-map.apk). Open it on your phone and allow installs from your browser when Android asks.
+- **Your AI agent** (Claude, Grok, OpenClaw or anything that speaks MCP or OpenAPI). Describe a trip in your own words, and the agent turns your taste into an intent and the intent into a timed, calendar-ready route. See [AI engine](#ai-engine).
+- **The command line**: `java -jar cloud-wandering-agent.jar call compose_trip @intent.json`.
+
+## AI engine
+
+Agents work with you from broad wishes ("the rockiest places", "moss and fungi for macro", "I don't hike for the exercise") to a structured *intent*: taste weights, must-sees, dates, daily drive limit, weekly work hours, shower rules and whole recreation days. The engine turns that intent into a route:
+
+1. It ranks places along the way for your taste: rock formations, gorges, waterfalls, mossy old growth, meadows, overlooks and old quarries, from a weekly OpenStreetMap + Wikidata catalog. Each one is marked as a well-known must-see or a hidden gem.
+2. It clusters the best places into morning areas. It then picks where to wake up each day with a dynamic program that respects the drive limit, includes every must-see, and weighs any recreation block (e.g. "Monday and Tuesday off if one area is rich enough") against moving on.
+3. The trip planner below picks a legal drive-in camp near each next morning's area and a Planet Fitness within reach.
+4. It times each day:
+   - walks in golden hour;
+   - the shower after them;
+   - paid work in the lunch and dinner delivery peaks, spread to meet the weekly total;
+   - the drive in the afternoon lull.
+
+   It notes the forecast with a moss/lichen/fungi read: recent rain wakes fungi.
+5. It writes everything to a **Cloud Wandering** calendar. Agents get an `.ics` file, a subscribable feed and event JSON. The app has *Add to calendar*, which writes into a calendar synced from Google.
+
+The engine certifies every place, camp and club: the agent explains and revises, but never invents a location. Setup for each agent is in [agent/README.md](agent/README.md); [agent/examples/binghamton-southwest.json](agent/examples/binghamton-southwest.json) shows a spoken request turned into an intent.
 
 ## Features
 
@@ -33,6 +55,7 @@ Everything can be changed, and each change re-plans the trip straight away:
   - pin the day, or mark a place as never to use;
   - *Keep days 1–N*, which freezes what you've done so far and re-plans only what's ahead.
 - **Undo/redo** for every edit. **Share** sends the itinerary as text with map links.
+- **Add to calendar** writes the trip into a calendar on the phone: a summary for each day plus timed club visits, drives and camps. A calendar named *Cloud Wandering* is listed first. If it's one you made on calendar.google.com, it syncs to Google by itself. The app can also create a phone-only calendar or share an `.ics` file. Adding again replaces the earlier copy.
 
 If the rules can't all be met, the planner still produces the closest plan. A *Things to check* list then names each problem day and offers a one-tap fix, such as adding a day to that leg or allowing a longer drive to the morning club.
 
@@ -111,7 +134,8 @@ Without a key, the **Open reviews in Google Maps** button still takes you to the
 You need JDK 17 or newer and the Android SDK (platform 36):
 
 ```bash
-./gradlew testDebugUnitTest assembleRelease      # → app/build/outputs/apk/release/app-release.apk
+./gradlew :core:test :agent:test testDebugUnitTest assembleRelease   # → app/build/outputs/apk/release/app-release.apk
+./gradlew :agent:fatJar                          # → agent/build/libs/cloud-wandering-agent.jar
 python3 scripts/update_clubs.py --out-dir data   # refresh the bundled club list
 python3 scripts/update_camps.py --out-dir data   # refresh the bundled camp list
 python3 -m unittest discover -s scripts          # data-script tests
@@ -130,6 +154,14 @@ Switching keys means you have to uninstall the app once.
 
 ## Tech
 
-Kotlin, Jetpack Compose with Material 3, and MapLibre Native Android 11 (GeoJSON clustering). It uses kotlinx.serialization and has no other dependencies. Minimum Android version is 7.0 (API 24).
+Kotlin throughout, in three modules:
+
+- **`core`**: the planning engine, plain JVM. It holds the trip planner, the composer, places and taste, sun and time zones, weather and iCalendar.
+- **`app`**: Android. Jetpack Compose with Material 3, and MapLibre Native Android 11 with GeoJSON clustering. Minimum Android version is 7.0 (API 24).
+- **`agent`**: the MCP/REST server, built on the JDK's own HTTP server.
+
+The only library beyond those is kotlinx.serialization.
+
+Places data: © OpenStreetMap contributors (ODbL), via Geofabrik. Fame and descriptions come from Wikidata (CC0). Weather is from Open-Meteo, and solar times use the NOAA equations.
 
 Not affiliated with or endorsed by Planet Fitness. Map © OpenFreeMap © OpenStreetMap contributors.
