@@ -203,11 +203,19 @@ class Composer(
 
         // ---- options: moving every day, and each recreation block that fits the dates
         val options = ArrayList<Option>()
-        solve(areas, intent, emptySet(), null, anchorArea, "Move on every day")?.let { options += it }
-        for (b in intent.recBlocks) for (days in blockOccurrences(b, intent)) {
-            val label = "Recreation ${days.joinToString("–") { Weekdays.short(dateOf(intent, it)).lowercase().replaceFirstChar { c -> c.uppercase() } }}"
-            solve(areas, intent, days.toSet(), b, anchorArea, label)?.let { options += it }
+        for (sl in listOf(1.0, 1.3, 1.7, 2.5)) {
+            slack = sl
+            solve(areas, intent, emptySet(), null, anchorArea, "Move on every day")?.let { options += it }
+            for (b in intent.recBlocks) for (days in blockOccurrences(b, intent)) {
+                val label = "Recreation ${days.joinToString("–") { Weekdays.short(dateOf(intent, it)).lowercase().replaceFirstChar { c -> c.uppercase() } }}"
+                solve(areas, intent, days.toSet(), b, anchorArea, label)?.let { options += it }
+            }
+            if (options.isNotEmpty()) {
+                if (sl > 1.0) problems += "Some hops between areas are longer than ${Planner.fmtMin(intent.maxDriveMin)}; a higher daily limit or more days would ease them."
+                break
+            }
         }
+        slack = 1.0
         if (options.isEmpty()) {
             problems += "No drivable sequence of areas fits ${Planner.fmtMin(intent.maxDriveMin)}/day; planning a direct route."
         }
@@ -220,7 +228,7 @@ class Composer(
         val finalArea = best?.finalArea ?: areas.last().idx
         val trip = toTrip(intent, areas, runs, finalArea, start, end, endName)
         val plan = planWith?.invoke(trip) ?: Planner(data, times).plan(trip)
-        plan.problems.forEach { p -> if (p.day <= intent.days) problems += (if (p.day > 0) "Day ${p.day}: " else "") + p.message }
+        plan.problems.forEach { p -> if (p.day <= intent.days) problems += (if (p.day > 0 && !p.message.startsWith("Day ")) "Day ${p.day}: " else "") + p.message }
 
         // ---- the days
         val recDays = best?.recDays.orEmpty()
@@ -249,7 +257,7 @@ class Composer(
                 AreaSummary(a.name, round(a.center.lat), round(a.center.lng), round(morningValue(a.near, 180, emptySet())), a.good, a.wide.take(6).map { it.place.name })
             },
             trip = trip,
-            sources = listOf(catalog.about, "Camps: USFS, BLM, OpenStreetMap", "Clubs: All the Places, Overture Maps, OpenStreetMap", "Sun: NOAA solar equations"),
+            sources = listOfNotNull(catalog.about.ifBlank { null }, "Camps: USFS, BLM, OpenStreetMap", "Clubs: All the Places, Overture Maps, OpenStreetMap", "Sun: NOAA solar equations"),
         )
     }
 
@@ -292,8 +300,8 @@ class Composer(
 
     private fun syntheticEnd(start: LatLng, intent: Intent): LatLng {
         val deg = headingDegrees(intent.heading) ?: 225.0
-        // A few days of short hops: about 70 road miles of progress a day.
-        val miles = (intent.days * 70.0).coerceIn(60.0, 700.0)
+        // Wandering days with work in them make short hops: about 50 miles of progress a day.
+        val miles = (intent.days * 50.0).coerceIn(50.0, 600.0)
         val r = miles / 3958.8
         val lat1 = Math.toRadians(start.lat)
         val lng1 = Math.toRadians(start.lng)
@@ -347,6 +355,26 @@ class Composer(
             if (!hasCampAndGym(c, intent)) continue
             out += Area(out.size, c, "around ${s.place.name}", members.sortedByDescending { it.score }, wide, project(c, path).first)
             if (out.size >= 60) break
+        }
+        // Waypoints every half day's drive, so the route keeps moving where there's little to see.
+        val stepMiles = (intent.maxDriveMin * 0.4 / 60.0 * 45.0).coerceIn(20.0, 120.0)
+        val lens = (0 until path.size - 1).map { Geo.miles(path[it], path[it + 1]) }
+        val total = lens.sum()
+        var along = stepMiles
+        while (along < total - stepMiles * 0.5) {
+            var acc = 0.0
+            var i = 0
+            while (i < lens.size - 1 && acc + lens[i] < along) { acc += lens[i]; i++ }
+            val f = if (lens[i] > 0) (along - acc) / lens[i] else 0.0
+            val p = LatLng(path[i].lat + (path[i + 1].lat - path[i].lat) * f, path[i].lng + (path[i + 1].lng - path[i].lng) * f)
+            // Snap to the nearest club's town: there's work, a shower and usually camps around it.
+            val town = data.gyms.minByOrNull { Geo.miles(p.lat, p.lng, it.lat, it.lng) }
+            val c = town?.takeIf { Geo.miles(p.lat, p.lng, it.lat, it.lng) < stepMiles * 0.35 }?.let { LatLng(it.lat, it.lng) } ?: p
+            if (out.none { Geo.miles(it.center, c) < stepMiles * 0.4 } && hasCampAndGym(c, intent)) {
+                out += Area(out.size, c, "near ${town?.city?.ifBlank { null }?.let { "$it, ${town.state}" } ?: "the route"}",
+                    ranked.filter { kmBetween(c, it.place.pos) <= 15 }, ranked.filter { kmBetween(c, it.place.pos) <= 35 }, project(c, path).first)
+            }
+            along += stepMiles
         }
         if (intent.end != null) {
             out += Area(out.size, end, "near ${intent.end.name}", ranked.filter { kmBetween(end, it.place.pos) <= 15 },
@@ -405,8 +433,11 @@ class Composer(
         return out
     }
 
+    /** Hops longer than the daily limit are allowed only when nothing else connects ([slack] > 1). */
+    private var slack = 1.0
+
     private fun driveOk(a: Area, b: Area, intent: Intent): Boolean =
-        times.minutes(a.center, b.center, 2) * pad <= intent.maxDriveMin - 20
+        times.minutes(a.center, b.center, 1) * pad <= intent.maxDriveMin * slack
 
     private fun driveMin(a: Area, b: Area) = times.minutes(a.center, b.center, 2) * pad
 
@@ -470,7 +501,9 @@ class Composer(
                         if (f.idx != ai && !driveOk(a, f, intent)) continue
                         if (f.idx == ai && lastDay !in rec && endArea == null && a.isStart) continue
                         val m2 = mask or bit(f.idx)
-                        val bonus = if (f.idx == ai) 0.0 else 0.3 * morningValue(f.near, 180, emptySet()) - 0.002 * driveMin(a, f)
+                        var bonus = if (f.idx == ai) 0.0 else 0.3 * morningValue(f.near, 180, emptySet()) - 0.002 * driveMin(a, f)
+                        // Open-ended trips ("southwest over a few days") are about getting somewhere too.
+                        if (endArea == null) bonus += 0.6 * f.t
                         val total = v + bonus - (if (m2 != full) 100.0 * Integer.bitCount(full and m2.inv()) else 0.0)
                         if (total > bestFinal) { bestFinal = total; bestState = Triple(d, ai, mask); bestFinalArea = f.idx }
                     }
@@ -664,7 +697,11 @@ class Composer(
             fun doShower(at: Int, g: Club?): Int {
                 if (g == null) { notes += "No Planet Fitness found for today's shower."; return at }
                 val dm = drive(here, LatLng(g.lat, g.lng), if (here == prev) 1 else 0)
-                val s = at + dm
+                var s = at + dm
+                OpeningHours.window(g.hours, Weekdays.index(date))?.let { w ->
+                    if (s < w.first) { notes += "${g.name} opens at ${Clock.fmt(w.first)}."; s = w.first }
+                    if (s + showerMin > w.last) notes += "${g.name} closes at ${Clock.fmt(w.last)}: shower earlier or at another club."
+                }
                 ev("shower", s, s + showerMin, "Shower · ${g.name}", g.fullAddress, LatLng(g.lat, g.lng), g.url,
                     listOf(g.hours.takeIf { it.isNotBlank() }?.let { "Hours: ${HoursText.short(it)}" }, if (dm > 0) "$dm min drive" else null).filterNotNull().joinToString(" · "))
                 here = LatLng(g.lat, g.lng)

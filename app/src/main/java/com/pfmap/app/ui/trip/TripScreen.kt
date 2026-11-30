@@ -156,7 +156,7 @@ fun TripScreen(vm: TripViewModel, onBack: () -> Unit) {
                                 }
                             })
                             DropdownMenuItem(text = { Text("Add to calendar") }, leadingIcon = { Icon(Icons.Filled.DateRange, null) },
-                                enabled = s.plan != null, onClick = { menu = false; calendarDays = vm.calendarDays() })
+                                enabled = s.plan != null, onClick = { menu = false; scope.launch { calendarDays = vm.calendarDays() } })
                             DropdownMenuItem(text = { Text("Re-check drive times") }, onClick = { menu = false; vm.replan() })
                             DropdownMenuItem(text = { Text("Reset to the original trip") }, onClick = { menu = false; vm.reset() })
                         }

@@ -1,6 +1,7 @@
 package com.pfmap.app.ui.trip
 
 import android.Manifest
+import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -30,6 +31,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -94,12 +99,13 @@ object CalendarExport {
      */
     fun write(ctx: Context, calId: Long, days: List<WanderDay>, seed: String): Int {
         if (days.isEmpty()) return 0
-        val cr = ctx.contentResolver
         val from = Dates.epochMillis(days.first().date) - 86_400_000L
         val to = Dates.epochMillis(days.last().date) + 2 * 86_400_000L
-        cr.delete(Events.CONTENT_URI, "${Events.CALENDAR_ID} = ? AND ${Events.UID_2445} LIKE ? AND ${Events.DTSTART} >= ? AND ${Events.DTSTART} <= ?",
-            arrayOf(calId.toString(), "%$UID_SUFFIX", from.toString(), to.toString()))
-        var n = 0
+        // One transaction: remove this app's earlier events for these dates, then add the new ones.
+        val ops = ArrayList<ContentProviderOperation>()
+        ops += ContentProviderOperation.newDelete(Events.CONTENT_URI)
+            .withSelection("${Events.CALENDAR_ID} = ? AND ${Events.UID_2445} LIKE ? AND ${Events.DTSTART} >= ? AND ${Events.DTSTART} <= ?",
+                arrayOf(calId.toString(), "%$UID_SUFFIX", from.toString(), to.toString())).build()
         for (d in days) {
             val day = ContentValues().apply {
                 put(Events.CALENDAR_ID, calId)
@@ -112,7 +118,7 @@ object CalendarExport {
                 put(Events.AVAILABILITY, Events.AVAILABILITY_FREE)
                 put(Events.UID_2445, Ics.uid(seed, d.date, "day"))
             }
-            if (cr.insert(Events.CONTENT_URI, day) != null) n++
+            ops += ContentProviderOperation.newInsert(Events.CONTENT_URI).withValues(day).build()
             for (e in d.events) {
                 val v = ContentValues().apply {
                     put(Events.CALENDAR_ID, calId)
@@ -127,10 +133,10 @@ object CalendarExport {
                     put(Events.AVAILABILITY, if (e.kind == "camp") Events.AVAILABILITY_FREE else Events.AVAILABILITY_BUSY)
                     put(Events.UID_2445, Ics.uid(seed, d.date, e.start + e.kind + e.title))
                 }
-                if (cr.insert(Events.CONTENT_URI, v) != null) n++
+                ops += ContentProviderOperation.newInsert(Events.CONTENT_URI).withValues(v).build()
             }
         }
-        return n
+        return ctx.contentResolver.applyBatch(CalendarContract.AUTHORITY, ops).count { it.uri != null }
     }
 
     private fun summary(d: WanderDay): String = buildList {
@@ -166,11 +172,23 @@ fun CalendarDialog(tripName: String, days: List<WanderDay>, seed: String, onDone
         if (!granted) launcher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
     }
     var cals by remember { mutableStateOf<List<CalendarExport.Cal>>(emptyList()) }
-    LaunchedEffect(granted) { if (granted) cals = runCatching { CalendarExport.writable(ctx) }.getOrDefault(emptyList()) }
+    LaunchedEffect(granted) { if (granted) cals = withContext(Dispatchers.IO) { runCatching { CalendarExport.writable(ctx) }.getOrDefault(emptyList()) } }
 
-    fun writeTo(id: Long, name: String) {
-        val n = runCatching { CalendarExport.write(ctx, id, days, seed) }.getOrElse { onDone("Couldn't write to the calendar: ${it.message}"); return }
-        onDone("$n events added to “$name”")
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    fun writeTo(id: Long?, name: String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cal = id ?: CalendarExport.createLocal(ctx) ?: error("couldn't create a calendar on this phone")
+                    CalendarExport.write(ctx, cal, days, seed)
+                }
+            }
+            busy = false
+            onDone(r.fold({ "$it events added to “$name”" }, { "Couldn't write to the calendar: ${it.message}" }))
+        }
     }
 
     AlertDialog(
@@ -180,6 +198,7 @@ fun CalendarDialog(tripName: String, days: List<WanderDay>, seed: String, onDone
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("${days.size} days of $tripName: a summary each day plus timed showers, drives and camps. Writing again replaces the earlier copy.",
                     style = MaterialTheme.typography.bodyMedium)
+                if (busy) Text("Writing…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 if (!granted) {
                     Text(if (asked) "Calendar access was declined. You can still share an .ics file." else "Asking for calendar access…",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -196,10 +215,7 @@ fun CalendarDialog(tripName: String, days: List<WanderDay>, seed: String, onDone
                         }
                     }
                     if (cals.none { it.name.equals(CalendarExport.DEFAULT_NAME, true) }) {
-                        Column(Modifier.fillMaxWidth().clickable {
-                            val id = runCatching { CalendarExport.createLocal(ctx) }.getOrNull()
-                            if (id == null) onDone("Couldn't create a calendar on this phone") else writeTo(id, CalendarExport.DEFAULT_NAME)
-                        }.padding(vertical = 8.dp)) {
+                        Column(Modifier.fillMaxWidth().clickable { writeTo(null, CalendarExport.DEFAULT_NAME) }.padding(vertical = 8.dp)) {
                             Text("New “${CalendarExport.DEFAULT_NAME}” calendar", style = MaterialTheme.typography.bodyLarge)
                             Text("On this phone only (doesn't sync)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -208,7 +224,7 @@ fun CalendarDialog(tripName: String, days: List<WanderDay>, seed: String, onDone
             }
         },
         confirmButton = {
-            TextButton(onClick = { CalendarExport.shareIcs(ctx, tripName, days, seed); onDone(null) }) { Text("Share .ics file") }
+            TextButton(enabled = !busy, onClick = { CalendarExport.shareIcs(ctx, tripName, days, seed); onDone(null) }) { Text("Share .ics file") }
         },
         dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Cancel") } },
     )

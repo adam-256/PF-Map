@@ -89,4 +89,15 @@ class SunAndPlacesTest {
         assertEquals("Glen Gorge", cat.named("glen", LatLng(41.0, -78.5), 30.0).single().name)
         f.delete()
     }
+
+    @Test fun openingHoursGiveADailyWindow() {
+        val h = "Mo-Th 05:00-23:00; Fr 05:00-21:00; Sa-Su 07:00-19:00"
+        assertEquals(300..1380, OpeningHours.window(h, 0))
+        assertEquals(300..1260, OpeningHours.window(h, 4))
+        assertEquals(420..1140, OpeningHours.window(h, 6))
+        assertEquals(0..1440, OpeningHours.window("24/7", 2))
+        assertEquals(0..1440, OpeningHours.window("Mo-Th 00:00-11:59; Fr 00:00-21:00", 1))
+        assertEquals(null, OpeningHours.window("", 1))
+        assertEquals(null, OpeningHours.window("Mo-Fr 06:00-22:00; Sa off", 5))
+    }
 }

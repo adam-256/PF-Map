@@ -32,6 +32,7 @@ object PlanCalendar {
             if (gym != null) {
                 val toGym = d.legs.firstOrNull()?.minutes?.let { (it * (1 + trip.rules.padPercent / 100.0)).toInt() } ?: 0
                 t += toGym
+                OpeningHours.window(gym.hours, Weekdays.index(d.date))?.let { w -> if (t < w.first) t = w.first }
                 ev("shower", t, t + showerMin, "Planet Fitness · ${gym.city.ifBlank { gym.name }}", gym.fullAddress, LatLng(gym.lat, gym.lng), gym.url)
                 t += showerMin
             }
