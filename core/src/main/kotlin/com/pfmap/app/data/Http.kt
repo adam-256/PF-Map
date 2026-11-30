@@ -4,16 +4,17 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-internal class HttpException(val code: Int, val body: String) : IOException("HTTP $code")
+class HttpException(val code: Int, val body: String) : IOException("HTTP $code")
 
-internal object Http {
-    private const val UA = "PF-Map-Android/1.0"
+object Http {
+    /** Descriptive agent string; Wikimedia and Overpass ask clients to identify themselves. */
+    @Volatile var userAgent = "CloudWandering/1.0 (+https://github.com/adam-256/pf-map)"
 
     fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 20_000): String =
         request("GET", url, null, headers, timeoutMs)
 
     fun post(url: String, body: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 20_000): String =
-        request("POST", url, body, headers + ("Content-Type" to "application/json"), timeoutMs)
+        request("POST", url, body, mapOf("Content-Type" to "application/json") + headers, timeoutMs)
 
     private fun request(method: String, url: String, body: String?, headers: Map<String, String>, timeoutMs: Int): String {
         var target = url
@@ -23,7 +24,7 @@ internal object Http {
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs * 3
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", UA)
+                setRequestProperty("User-Agent", userAgent)
                 setRequestProperty("Accept", "application/json, */*")
                 headers.forEach { (k, v) -> setRequestProperty(k, v) }
                 if (body != null) {

@@ -8,7 +8,7 @@ import java.net.URL
 import java.util.Locale
 import kotlin.math.abs
 
-internal val TripJson = Json {
+val TripJson = Json {
     ignoreUnknownKeys = true
     isLenient = true
     explicitNulls = false

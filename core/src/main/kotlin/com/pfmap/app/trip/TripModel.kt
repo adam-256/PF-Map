@@ -64,8 +64,16 @@ data class Stop(
     val stayDays: Int = 0,
     /** While staying, every camp must be within this many minutes of the stop. */
     val radiusMin: Int = 60,
+    /**
+     * Sleep within [radiusMin] of this stop the night you reach it, even when not staying, so the next
+     * morning can start here (a walk before the drive on). Implied by [stayDays] > 0.
+     */
+    val sleepNear: Boolean = false,
 ) {
     val pos: LatLng get() = LatLng(lat, lng)
+
+    /** Whether the arrival night's camp is tied to this stop. */
+    val anchored: Boolean get() = stayDays > 0 || sleepNear
 }
 
 @Serializable

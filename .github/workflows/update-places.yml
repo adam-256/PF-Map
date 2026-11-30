@@ -1,0 +1,147 @@
+name: Update places catalog
+
+# Builds data/places.json.gz: named natural features worth a stop (rock formations, gorges, waterfalls,
+# mossy old growth, meadows, overlooks, old quarries...) classified by the same Kotlin code the agent
+# and the app run, with fame and descriptions from Wikidata. Published as the "places-data" release.
+on:
+  schedule:
+    - cron: "17 8 * * 2" # weekly, a day after the camp list
+  workflow_dispatch:
+  push:
+    paths:
+      - core/src/main/kotlin/com/pfmap/app/wander/Subjects.kt
+      - core/src/main/kotlin/com/pfmap/app/wander/PlacesFile.kt
+      - agent/src/main/kotlin/com/pfmap/agent/BuildPlaces.kt
+      - .github/workflows/update-places.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-places-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Week number
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Cached OpenStreetMap extract
+        id: osmcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/osm/*.geojsonseq
+          key: osm-places-full-${{ steps.week.outputs.week }}
+          restore-keys: |
+            osm-places-partial-${{ steps.week.outputs.week }}-
+
+      - name: Extract named natural features (Geofabrik + osmium)
+        id: extract
+        if: steps.osmcache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 120
+        run: |
+          sudo apt-get install -y -qq osmium-tool >/dev/null
+          mkdir -p "$RUNNER_TEMP/osm"
+          for region in us-northeast us-midwest us-south us-west; do
+            if [ -s "$RUNNER_TEMP/osm/$region.geojsonseq" ]; then echo "$region: cached"; continue; fi
+            pbf="$RUNNER_TEMP/osm/$region.osm.pbf"
+            curl -fsSL --retry 3 -o "$pbf" "https://download.geofabrik.de/north-america/$region-latest.osm.pbf" || { echo "::warning::$region download failed"; continue; }
+            osmium tags-filter "$pbf" \
+              nwr/waterway=waterfall \
+              nwr/natural=waterfall,cliff,bare_rock,rock,stone,arch,rock_shelter,cave_entrance,gorge,blockfield,boulder,scree,valley,peak,grassland,heath,wetland \
+              nwr/tourism=viewpoint,attraction nwr/leisure=nature_reserve,park nwr/boundary=protected_area \
+              nwr/landuse=meadow,quarry nwr/historic=quarry,ruins,furnace,charcoal_pile,lime_kiln,mine \
+              nwr/old_growth=yes nwr/geological w/covered=yes \
+              -o "$RUNNER_TEMP/osm/$region-1.osm.pbf" --overwrite
+            # Only named features become places.
+            osmium tags-filter "$RUNNER_TEMP/osm/$region-1.osm.pbf" nwr/name -o "$RUNNER_TEMP/osm/$region-2.osm.pbf" --overwrite
+            osmium export "$RUNNER_TEMP/osm/$region-2.osm.pbf" -f geojsonseq -a type,id -o "$RUNNER_TEMP/osm/$region.part" --overwrite
+            mv "$RUNNER_TEMP/osm/$region.part" "$RUNNER_TEMP/osm/$region.geojsonseq"
+            rm -f "$pbf" "$RUNNER_TEMP/osm/$region-1.osm.pbf" "$RUNNER_TEMP/osm/$region-2.osm.pbf"
+            echo "$region: $(wc -l < "$RUNNER_TEMP/osm/$region.geojsonseq") features"
+          done
+
+      - name: Count extracted regions
+        id: regions
+        run: echo "n=$(ls "$RUNNER_TEMP"/osm/*.geojsonseq 2>/dev/null | wc -l)" >> "$GITHUB_OUTPUT"
+
+      - name: Save OpenStreetMap extract for this week's later runs
+        if: steps.osmcache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/osm/*.geojsonseq
+          key: ${{ steps.regions.outputs.n == '4' && format('osm-places-full-{0}', steps.week.outputs.week) || format('osm-places-partial-{0}-{1}', steps.week.outputs.week, github.run_id) }}
+
+      - name: Month
+        id: month
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      - name: Cached Wikidata answers
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wikidata
+          key: wikidata-${{ steps.month.outputs.month }}-${{ github.run_id }}
+          restore-keys: wikidata-${{ steps.month.outputs.month }}-
+
+      - name: Build places catalog
+        run: |
+          if [ "${{ steps.regions.outputs.n }}" != "4" ]; then
+            echo "::warning::Only ${{ steps.regions.outputs.n }} of 4 regions extracted; not replacing the catalog."
+            exit 0
+          fi
+          ./gradlew --no-daemon -q :agent:run --args="build-places --out $RUNNER_TEMP/places.json.gz --cache $RUNNER_TEMP/wikidata --min-count 20000 $(ls "$RUNNER_TEMP"/osm/*.geojsonseq | tr '\n' ' ')"
+          # Replace the committed file only when the places themselves changed (not just the date).
+          new=$(zcat "$RUNNER_TEMP/places.json.gz" | jq -c .places | sha1sum | cut -c1-40)
+          old=$( [ -f data/places.json.gz ] && zcat data/places.json.gz | jq -c .places | sha1sum | cut -c1-40 || echo none)
+          if [ "$new" != "$old" ]; then
+            cp "$RUNNER_TEMP/places.json.gz" data/places.json.gz
+            zcat data/places.json.gz | jq '{version, generated, source, count}' > data/places-meta.json
+          fi
+
+      - name: Summary
+        run: |
+          [ -f data/places.json.gz ] || exit 0
+          zcat data/places.json.gz | jq -r '"### \(.count) places · version `\(.version)`\n\n| Kind | Places |\n|---|---|", (.places | group_by(.kind) | map({k: .[0].kind, n: length}) | sort_by(-.n) | .[:25][] | "| \(.k) | \(.n) |")' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit if changed
+        id: commit
+        run: |
+          [ -f data/places.json.gz ] || { echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          git add data/places.json.gz data/places-meta.json
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Places unchanged."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update places catalog ($(jq -r .count data/places-meta.json) places)"
+            for i in 1 2 3; do
+              git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break
+              sleep $((i * 10))
+            done
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish places-data release
+        if: github.ref_name == github.event.repository.default_branch && steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view places-data >/dev/null 2>&1 || gh release create places-data --title "Places catalog (data)" --latest=false \
+            --notes "Machine-updated catalog of natural features for Cloud Wandering's route composer. Not an app release."
+          gh release upload places-data data/places.json.gz data/places-meta.json --clobber

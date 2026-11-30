@@ -10,8 +10,8 @@ on:
     types: [completed]
   push:
     paths:
-      - app/src/main/java/com/pfmap/app/trip/**
-      - app/src/test/java/com/pfmap/app/trip/DefaultTripReportTest.kt
+      - core/src/main/kotlin/com/pfmap/app/trip/**
+      - core/src/test/kotlin/com/pfmap/app/trip/DefaultTripReportTest.kt
       - .github/workflows/plan-trip.yml
 
 permissions:
@@ -43,7 +43,7 @@ jobs:
           TRIP_REPORT: ${{ github.workspace }}/data/default-trip.json
         run: |
           if [ ! -s data/camps.json ]; then echo "No camp list yet"; exit 0; fi
-          ./gradlew --no-daemon testDebugUnitTest --tests 'com.pfmap.app.trip.DefaultTripReportTest'
+          ./gradlew --no-daemon :core:test --tests 'com.pfmap.app.trip.DefaultTripReportTest'
 
       - name: Commit if changed
         run: |

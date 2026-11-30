@@ -47,7 +47,7 @@ data class ClubsMeta(
     val count: Int = 0,
 )
 
-internal val AppJson = Json {
+val AppJson = Json {
     ignoreUnknownKeys = true
     isLenient = true
     explicitNulls = false

@@ -162,7 +162,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
 
     private fun stayRegion(trip: Trip, d: PlanDay): Stop? {
         if (d.dayKind == DayKind.STAY) return trip.stops.firstOrNull { Trip.stayKey(it) == d.seg }
-        if (d.dayKind == DayKind.ARRIVE) return trip.stops.firstOrNull { it.id == d.visitStopId && it.stayDays > 0 }
+        if (d.dayKind == DayKind.ARRIVE) return trip.stops.firstOrNull { it.id == d.visitStopId && it.anchored }
         return null
     }
 
@@ -243,7 +243,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             val tierMax = if (rules.verifiedOnly) 2 else 3
             val pinned = trip.pins.mapNotNull { it.campId }.filter { it !in trip.avoidCamps }.toSet()
             val legCrow = DoubleArray(stops.size - 1) { Geo.miles(stops[it].pos, stops[it + 1].pos) }
-            val stayRadiusCrow = stops.map { if (it.stayDays > 0) times.maxCrowMiles(it.radiusMin / pad) else 0.0 }
+            val stayRadiusCrow = stops.map { if (it.anchored) times.maxCrowMiles(it.radiusMin / pad) else 0.0 }
             fun corridor(c: Camp): Boolean {
                 for (i in legCrow.indices) {
                     val a = stops[i]
@@ -396,7 +396,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
         fun arrivalTail(v: Int): Double {
             if (v == stops.lastIndex) return 0.0
             val p = stops[v].pos
-            val mask = if (stops[v].stayDays > 0) region(v) else null
+            val mask = if (stops[v].anchored) region(v) else null
             var best = INF
             for (c in 0 until n) if (mask == null || mask[c]) best = min(best, tPt(p, campPos(c), 1))
             return best
@@ -418,7 +418,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             val visited = BooleanArray(n)
             var frontier = IntList()
             var used: Int
-            val fromPoint = leg == 0 || stops[leg].stayDays == 0
+            val fromPoint = leg == 0 || !stops[leg].anchored
             if (fromPoint) {
                 val p = stops[leg].pos
                 val gyms = gymsNear(p, 0, gymLimit / pad, trip.avoidGyms, GYMS_PER_CAMP).ifEmpty { gymsNear(p, 0, 300.0, trip.avoidGyms, 2) }
@@ -519,7 +519,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
                 for (k in 0 until legDays[i]) {
                     val arrive = k == legDays[i] - 1
                     val kind = when { arrive && final -> DayKind.FINAL; arrive -> DayKind.ARRIVE; else -> DayKind.TRAVEL }
-                    val region = if (arrive && !final && to.stayDays > 0) i + 1 else -1
+                    val region = if (arrive && !final && to.anchored) i + 1 else -1
                     out += Spec(day++, key, k, label, kind, if (arrive) i + 1 else -1, region, i)
                 }
                 if (!final && to.stayDays > 0) {

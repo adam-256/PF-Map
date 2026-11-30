@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "PF-Map"
-include(":app")
+include(":core", ":agent", ":app")

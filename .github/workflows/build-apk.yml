@@ -65,14 +65,14 @@ jobs:
           fi
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
 
-      - name: Unit tests + release APK
+      - name: Unit tests + release APK + agent jar
         env:
           BUILD_NUMBER: ${{ github.run_number }}
           PLACES_API_KEY: ${{ secrets.PLACES_API_KEY }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+        run: ./gradlew --no-daemon :core:test :agent:test testDebugUnitTest assembleRelease :agent:fatJar
 
       - name: Rename APK
         id: apk
@@ -80,6 +80,7 @@ jobs:
           version="1.0.${{ github.run_number }}"
           cp app/build/outputs/apk/release/app-release.apk "pf-map.apk"
           cp app/build/outputs/apk/release/app-release.apk "pf-map-$version.apk"
+          cp agent/build/libs/cloud-wandering-agent.jar cloud-wandering-agent.jar
           echo "version=$version" >> "$GITHUB_OUTPUT"
           count=$(jq -r '.count // 0' data/clubs.json 2>/dev/null || echo 0)
           echo "clubs=$count" >> "$GITHUB_OUTPUT"
@@ -87,25 +88,29 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: pf-map-${{ steps.apk.outputs.version }}
-          path: pf-map-${{ steps.apk.outputs.version }}.apk
+          path: |
+            pf-map-${{ steps.apk.outputs.version }}.apk
+            cloud-wandering-agent.jar
 
       - name: Publish "latest" release
         if: steps.channel.outputs.release == 'latest'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="PF Map ${{ steps.apk.outputs.version }} · built from \`${GITHUB_SHA::7}\` · bundles ${{ steps.apk.outputs.clubs }} clubs (the app also checks for a newer club list on every launch).
+          notes="Cloud Wandering ${{ steps.apk.outputs.version }} · built from \`${GITHUB_SHA::7}\` · bundles ${{ steps.apk.outputs.clubs }} clubs (the app also checks for a newer club list on every launch).
 
-          **Install:** download \`pf-map.apk\` on your Android phone and open it (allow installs from your browser when asked)."
+          **Install:** download \`pf-map.apk\` on your Android phone and open it (allow installs from your browser when asked).
+
+          **Agent server:** \`cloud-wandering-agent.jar\` gives Claude, Grok, OpenClaw and other agents the planner as MCP tools (\`java -jar cloud-wandering-agent.jar mcp\`; see agent/README.md)."
           if gh release view latest >/dev/null 2>&1; then
-            gh release edit latest --title "PF Map ${{ steps.apk.outputs.version }}" --notes "$notes"
+            gh release edit latest --title "Cloud Wandering ${{ steps.apk.outputs.version }}" --notes "$notes"
             # Keep only the newest versioned APK next to the stable pf-map.apk name.
             gh release view latest --json assets -q '.assets[].name' | grep '^pf-map-1\.' | \
               xargs -r -n1 gh release delete-asset latest -y
           else
-            gh release create latest --title "PF Map ${{ steps.apk.outputs.version }}" --notes "$notes" --target "$GITHUB_SHA" --latest
+            gh release create latest --title "Cloud Wandering ${{ steps.apk.outputs.version }}" --notes "$notes" --target "$GITHUB_SHA" --latest
           fi
-          gh release upload latest pf-map.apk "pf-map-${{ steps.apk.outputs.version }}.apk" --clobber
+          gh release upload latest pf-map.apk "pf-map-${{ steps.apk.outputs.version }}.apk" cloud-wandering-agent.jar --clobber
 
       - name: Publish "preview" release
         if: steps.channel.outputs.release == 'preview'
@@ -114,12 +119,14 @@ jobs:
           BRANCH: ${{ steps.channel.outputs.branch }}
         run: |
           cp pf-map.apk pf-map-preview.apk
-          notes="Preview build of branch \`$BRANCH\` · PF Map ${{ steps.apk.outputs.version }} · built from \`${GITHUB_SHA::7}\`. Not overwritten by the daily club-list rebuild of \`latest\`.
+          notes="Preview build of branch \`$BRANCH\` · Cloud Wandering ${{ steps.apk.outputs.version }} · built from \`${GITHUB_SHA::7}\`. Not overwritten by the daily club-list rebuild of \`latest\`.
 
-          **Install:** download \`pf-map-preview.apk\` on your Android phone and open it. It installs over the regular app and keeps its saved data."
+          **Install:** download \`pf-map-preview.apk\` on your Android phone and open it. It installs over the regular app and keeps its saved data.
+
+          **Agent server:** \`cloud-wandering-agent.jar\` (\`java -jar cloud-wandering-agent.jar mcp\`; see agent/README.md)."
           if gh release view preview >/dev/null 2>&1; then
-            gh release edit preview --title "PF Map preview ${{ steps.apk.outputs.version }}" --notes "$notes" --prerelease
+            gh release edit preview --title "Cloud Wandering preview ${{ steps.apk.outputs.version }}" --notes "$notes" --prerelease
           else
-            gh release create preview --title "PF Map preview ${{ steps.apk.outputs.version }}" --notes "$notes" --target "$GITHUB_SHA" --prerelease --latest=false
+            gh release create preview --title "Cloud Wandering preview ${{ steps.apk.outputs.version }}" --notes "$notes" --target "$GITHUB_SHA" --prerelease --latest=false
           fi
-          gh release upload preview pf-map-preview.apk --clobber
+          gh release upload preview pf-map-preview.apk cloud-wandering-agent.jar --clobber

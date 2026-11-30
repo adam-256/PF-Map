@@ -274,6 +274,6 @@ object Itinerary {
             } else appendLine("  Arrive: ${trip.stops.last().name}")
         }
         appendLine()
-        append("Planned with PF Map. Camp data: USFS & OpenStreetMap contributors. Check local rules and closures before camping.")
+        append("Planned with Cloud Wandering. Camp data: USFS, BLM & OpenStreetMap contributors. Check local rules and closures before camping.")
     }
 }
