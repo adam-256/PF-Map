@@ -174,7 +174,7 @@ class CarryOverTest(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".geojsonseq", delete=False) as fh:
             fh.write(line)
         prev = [u.make_camp("osm-n9", "West spot", 35.06, -106.37, 2, "osm"),   # region not extracted: kept
-                u.make_camp("osm-n8", "East old", 41.6, -79.6, 2, "osm"),     # covered by the new extract: replaced
+                u.make_camp("osm-n8", "East old", 41.7, -79.3, 2, "osm"),     # covered by the new extract: replaced
                 u.make_camp("fs-1", "USFS", 35.0, -106.0, 1, "usfs")]         # other sources are rebuilt anyway
         camps = u.from_osm_files([fh.name], prev)
         self.assertEqual(sorted(c["id"] for c in camps), ["osm-n1", "osm-n9"])
