@@ -113,7 +113,7 @@ class Engine(
         open("places.json.gz")?.let { (s, src) ->
             val pf = runCatching { PlacesIO.read(s) }.getOrNull()
             if (pf != null) {
-                places = IndexedCatalog(pf.places, "OpenStreetMap + Wikidata catalog ${pf.version}")
+                places = IndexedCatalog(com.pfmap.app.wander.PlaceBuilder.dedupe(pf.places), "OpenStreetMap + Wikidata catalog ${pf.version}")
                 notes += "${pf.places.size} places ($src)"
             }
         }

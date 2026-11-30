@@ -361,20 +361,25 @@ object PlaceBuilder {
         val sorted = ps.sortedWith(compareByDescending<Place> { it.wikidata.isNotBlank() }.thenByDescending { it.quality })
         val out = ArrayList<Place>(sorted.size)
         val grid = HashMap<Long, MutableList<Int>>()
-        fun cell(lat: Double, lng: Double) = (Math.floor(lat / 0.03).toLong() shl 32) xor (Math.floor(lng / 0.03).toLong() and 0xffffffffL)
+        fun cell(lat: Double, lng: Double) = (Math.floor(lat / 0.05).toLong() shl 32) xor (Math.floor(lng / 0.05).toLong() and 0xffffffffL)
         outer@ for (p in sorted) {
             val key = norm(p.name)
-            val cy = Math.floor(p.lat / 0.03).toLong()
-            val cx = Math.floor(p.lng / 0.03).toLong()
-            for (dy in -1L..1L) for (dx in -1L..1L) {
+            val cy = Math.floor(p.lat / 0.05).toLong()
+            val cx = Math.floor(p.lng / 0.05).toLong()
+            val wide = p.kind in AREA_KINDS
+            val reach = if (wide) 4L else 2L
+            for (dy in -reach..reach) for (dx in -reach..reach) {
                 val bucket = grid[((cy + dy) shl 32) xor ((cx + dx) and 0xffffffffL)] ?: continue
                 for (i in bucket) {
                     val q = out[i]
-                    val same = norm(q.name) == key || (p.wikidata.isNotBlank() && p.wikidata == q.wikidata)
-                    if (same && Geo.miles(p.pos, q.pos) < 1.5) {
+                    val sameName = norm(q.name) == key
+                    val sameEntity = p.wikidata.isNotBlank() && p.wikidata == q.wikidata
+                    // Big parks are often mapped twice (boundary + point) a few miles apart.
+                    val limit = if (wide || q.kind in AREA_KINDS) 12.0 else 4.0
+                    if ((sameName || sameEntity) && Geo.miles(p.pos, q.pos) < limit) {
                         val subjects = HashMap(q.subjects)
                         for ((k, v) in p.subjects) subjects[k] = max(v, subjects[k] ?: 0.0)
-                        out[i] = q.copy(subjects = subjects, quality = max(q.quality, p.quality),
+                        out[i] = q.copy(subjects = subjects, quality = max(q.quality, p.quality), fame = max(q.fame, p.fame),
                             wikidata = q.wikidata.ifBlank { p.wikidata }, wikipedia = q.wikipedia.ifBlank { p.wikipedia },
                             description = q.description.ifBlank { p.description }, website = q.website.ifBlank { p.website })
                         continue@outer
@@ -388,6 +393,7 @@ object PlaceBuilder {
     }
 
     fun norm(s: String) = s.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+    private val AREA_KINDS = setOf("preserve", "park", "state park", "natural area")
     private fun round5(v: Double) = Math.round(v * 1e5) / 1e5
 }
 

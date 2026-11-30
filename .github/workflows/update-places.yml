@@ -11,6 +11,7 @@ on:
   push:
     paths:
       - core/src/main/kotlin/com/pfmap/app/wander/Subjects.kt
+      - core/src/main/kotlin/com/pfmap/app/wander/Places.kt
       - core/src/main/kotlin/com/pfmap/app/wander/PlacesFile.kt
       - agent/src/main/kotlin/com/pfmap/agent/BuildPlaces.kt
       - .github/workflows/update-places.yml
