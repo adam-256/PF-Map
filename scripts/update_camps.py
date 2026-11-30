@@ -780,7 +780,7 @@ def from_pa_dcnr() -> list[dict]:
             p = point_of(f, a)
             if not p:
                 continue
-            forest = title(pick(a, "ParkResForestName", "FOREST", "FOREST_NAME", "SF_NAME"))
+            forest = title(pick(a, "ParkResForestName", "FOREST", "FOREST_NAME", "SF_NAME").replace("-", " ").replace("_", " "))
             if forest and "forest" not in forest.lower():
                 forest += " State Forest"
             district = pick(a, "DistrictNumber")
@@ -788,7 +788,8 @@ def from_pa_dcnr() -> list[dict]:
             site = pick(a, "Name", "SITE_NAME", "NAME")
             area = pick(a, "CampingArea")
             area = "" if area.lower() in ("none", "null") else title(area)
-            name = " · ".join(x for x in (area, f"site {site}" if site else "") if x) or "Motorized campsite"
+            short = land.replace(" State Forest", " SF")
+            name = f"{area} · site {site}" if area and site else area or (f"{short} site {site}" if site else f"{short} motorized site")
             extras = []
             if pick(a, "TrailerAccess").lower() in ("y", "yes", "1", "true"):
                 extras.append("trailer access")
@@ -796,7 +797,7 @@ def from_pa_dcnr() -> list[dict]:
             if n and n not in ("0", "None"):
                 extras.append(f"{n} vehicles")
             note = "PA state forest motorized site; needs a DCNR state forest camping permit" + (f" ({', '.join(extras)})" if extras else "") + "."
-            c = make_camp(f"pa-{pick(a, 'OBJECTID') or site}", f"{land.replace(' State Forest', ' SF')} {name}".strip(), p[0], p[1], 1, "pa-sf", land,
+            c = make_camp(f"pa-{pick(a, 'OBJECTID') or site}", name, p[0], p[1], 1, "pa-sf", land,
                           "https://www.dcnr.pa.gov/StateForests/ThingsToDo/Camping/Pages/default.aspx", "", note)
             if c:
                 c["land"] = land

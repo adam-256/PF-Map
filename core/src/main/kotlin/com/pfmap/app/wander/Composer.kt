@@ -248,7 +248,12 @@ class Composer(
         }
         val choice = best?.let {
             if (it.block == null) "Moving on each day scored best" + (if (intent.recBlocks.isNotEmpty()) " (no area was rich enough to give up whole days to)." else ".")
-            else "${it.label} around ${areas[it.runs.first { r -> r.first <= it.recDays.min() && it.recDays.min() < (it.runs.firstOrNull { n -> n.first > r.first }?.first ?: Int.MAX_VALUE) }.second].name}: the area has enough to fill whole days."
+            else {
+                val firstRec = it.recDays.min()
+                val m = morningAreas(it.runs, intent.days)
+                val where = areas.getOrNull(m.getOrElse(firstRec - 1) { 0 })?.name ?: "one area"
+                "${it.label} $where: it has enough within reach to fill whole days, so those days go to wandering instead of moving on."
+            }
         } ?: "No areas fit; this is a direct route."
         return Composition(
             title = intent.title, summary = summary.trim(), choice = choice, alternatives = alternatives,
@@ -357,7 +362,7 @@ class Composer(
             if (out.size >= 60) break
         }
         // Waypoints every half day's drive, so the route keeps moving where there's little to see.
-        val stepMiles = (intent.maxDriveMin * 0.4 / 60.0 * 45.0).coerceIn(20.0, 120.0)
+        val stepMiles = (intent.maxDriveMin * 0.35 / 60.0 * 45.0).coerceIn(20.0, 120.0)
         val lens = (0 until path.size - 1).map { Geo.miles(path[it], path[it + 1]) }
         val total = lens.sum()
         var along = stepMiles
@@ -369,9 +374,21 @@ class Composer(
             val p = LatLng(path[i].lat + (path[i + 1].lat - path[i].lat) * f, path[i].lng + (path[i + 1].lng - path[i].lng) * f)
             // Snap to the nearest club's town: there's work, a shower and usually camps around it.
             val town = data.gyms.minByOrNull { Geo.miles(p.lat, p.lng, it.lat, it.lng) }
-            val c = town?.takeIf { Geo.miles(p.lat, p.lng, it.lat, it.lng) < stepMiles * 0.35 }?.let { LatLng(it.lat, it.lng) } ?: p
+            val snapped = town?.takeIf { Geo.miles(p.lat, p.lng, it.lat, it.lng) < stepMiles * 0.35 }
+            val c = snapped?.let { LatLng(it.lat, it.lng) } ?: p
+            val townName = town?.city?.ifBlank { null }?.let { "$it, ${town.state}" }
+            val label = when {
+                snapped != null -> "near $townName"
+                town != null && townName != null -> {
+                    val mi = Geo.miles(town.lat, town.lng, c.lat, c.lng).roundToInt()
+                    val brg = (Math.toDegrees(atan2(sin(Math.toRadians(c.lng - town.lng)) * cos(Math.toRadians(c.lat)),
+                        cos(Math.toRadians(town.lat)) * sin(Math.toRadians(c.lat)) - sin(Math.toRadians(town.lat)) * cos(Math.toRadians(c.lat)) * cos(Math.toRadians(c.lng - town.lng)))) + 360) % 360
+                    "$mi mi ${listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")[((brg + 22.5) / 45).toInt() % 8]} of $townName"
+                }
+                else -> "along the route"
+            }
             if (out.none { Geo.miles(it.center, c) < stepMiles * 0.4 } && hasCampAndGym(c, intent)) {
-                out += Area(out.size, c, "near ${town?.city?.ifBlank { null }?.let { "$it, ${town.state}" } ?: "the route"}",
+                out += Area(out.size, c, label,
                     ranked.filter { kmBetween(c, it.place.pos) <= 15 }, ranked.filter { kmBetween(c, it.place.pos) <= 35 }, project(c, path).first)
             }
             along += stepMiles
@@ -437,7 +454,8 @@ class Composer(
     private var slack = 1.0
 
     private fun driveOk(a: Area, b: Area, intent: Intent): Boolean =
-        times.minutes(a.center, b.center, 1) * pad <= intent.maxDriveMin * slack
+        // The hop between areas is most of a day's driving, not all of it: camp, club and work-town legs add the rest.
+        times.minutes(a.center, b.center, 1) * pad <= intent.maxDriveMin * 0.75 * slack
 
     private fun driveMin(a: Area, b: Area) = times.minutes(a.center, b.center, 2) * pad
 
