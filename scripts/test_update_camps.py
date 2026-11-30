@@ -164,3 +164,17 @@ class RouteSpotsTest(unittest.TestCase):
         self.assertEqual(u.season_from_dates("05/15-10/31"), "May 15 – Oct 31")
         self.assertEqual(u.season_from_dates("01/01-12/31"), "Year-round")
         self.assertEqual(u.season_from_dates(""), "")
+
+
+class CarryOverTest(unittest.TestCase):
+    def test_missing_region_keeps_previous_osm_camps(self):
+        import tempfile
+        line = ('\x1e{"type":"Feature","geometry":{"type":"Point","coordinates":[-79.5,41.5]},'
+                '"properties":{"@type":"node","@id":1,"tourism":"camp_site","name":"Dispersed site"}}')
+        with tempfile.NamedTemporaryFile("w", suffix=".geojsonseq", delete=False) as fh:
+            fh.write(line)
+        prev = [u.make_camp("osm-n9", "West spot", 35.06, -106.37, 2, "osm"),   # region not extracted: kept
+                u.make_camp("osm-n8", "East old", 41.6, -79.6, 2, "osm"),     # covered by the new extract: replaced
+                u.make_camp("fs-1", "USFS", 35.0, -106.0, 1, "usfs")]         # other sources are rebuilt anyway
+        camps = u.from_osm_files([fh.name], prev)
+        self.assertEqual(sorted(c["id"] for c in camps), ["osm-n1", "osm-n9"])

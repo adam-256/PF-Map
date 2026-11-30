@@ -641,7 +641,9 @@ class LandIndex:
         return None
 
 
-def from_osm_files(paths: list[str]) -> list[dict]:
+def from_osm_files(paths: list[str], previous: list[dict] | None = None) -> list[dict]:
+    """Camps from the regional extracts. Where a region's extract is missing (a slow download that
+    timed out), the previous list's OpenStreetMap camps for the uncovered area are kept."""
     elements: dict[str, dict] = {}
     lands: list[dict] = []
     for p in paths:
@@ -676,7 +678,17 @@ def from_osm_files(paths: list[str]) -> list[dict]:
         kept.append(c)
     print(f"OpenStreetMap: {len(kept)} drive-in dispersed/free primitive of {len(elements)} "
           f"({off_land} unnamed sites off public land and {in_campground} inside campgrounds dropped)", file=sys.stderr)
+    if previous and len(paths) < len(OSM_REGIONS):
+        covered = {(int(math.floor(e["lat"] * 2)), int(math.floor(e["lon"] * 2))) for e in elements.values()}
+        carried = [c for c in previous if c.get("src") == "osm"
+                   and (int(math.floor(c["lat"] * 2)), int(math.floor(c["lng"] * 2))) not in covered]
+        print(f"OpenStreetMap: {len(paths)} of {len(OSM_REGIONS)} regions extracted; kept {len(carried)} camps "
+              f"from the previous list where no extract covers", file=sys.stderr)
+        kept += carried
     return kept
+
+
+OSM_REGIONS = ("us-northeast", "us-midwest", "us-south", "us-west")
 
 
 def developed_grid(elements) -> dict[tuple[int, int], list[tuple[float, float, bool]]]:
@@ -879,7 +891,7 @@ def main() -> int:
     for label, fn in (("USFS dispersed camping areas", from_usfs_recreation),
                       ("BLM designated roads", lambda: from_blm_routes(clubs)),
                       ("USFS passenger-car roads (MVUM)", lambda: from_usfs_mvum(clubs)),
-                      ("OpenStreetMap (ODbL)", lambda: from_osm_files(args.osm_geojsonseq) if args.osm_geojsonseq
+                      ("OpenStreetMap (ODbL)", lambda: from_osm_files(args.osm_geojsonseq, prev_camps) if args.osm_geojsonseq
                        else from_osm(prev_camps))):
         try:
             got = fn()

@@ -21,7 +21,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
 
@@ -57,7 +57,7 @@ jobs:
         id: extract
         if: steps.osmcache.outputs.cache-hit != 'true'
         continue-on-error: true
-        timeout-minutes: 60
+        timeout-minutes: 120
         run: |
           sudo apt-get install -y -qq osmium-tool >/dev/null
           mkdir -p "$RUNNER_TEMP/osm"
