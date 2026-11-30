@@ -334,7 +334,12 @@ class Tools(private val engine: Engine) {
             val planner = Planner(data, engine.times)
             val plan = if (a.bool("verifyDrives") == true) TripRefiner(planner, engine.times, engine.router).planAndVerify(trip) else planner.plan(trip.copy(legs = trip.legs.ifEmpty { List(trip.stops.size - 1) { com.pfmap.app.trip.Leg() } }))
             engine.saveRoutes()
+            val id = "p" + MessageDigest.getInstance("SHA-1").digest(TripJson.encodeToString(Trip.serializer(), trip).toByteArray()).take(5).joinToString("") { "%02x".format(it) }
+            val days = com.pfmap.app.wander.PlanCalendar.days(trip, plan, data)
+            engine.saveComposition(id, Composition(title = trip.name, summary = "", choice = "", alternatives = emptyList(), days = days,
+                problems = plan.problems.map { it.message }, areas = emptyList(), trip = trip, sources = listOf("Camps: USFS, BLM, OpenStreetMap", "Clubs: All the Places, Overture Maps, OpenStreetMap")))
             val text = buildString {
+                append("Trip $id (export_calendar with this tripId to put it on a calendar).\n")
                 append("${plan.days.size} days, ${plan.totalMiles} mi, ${Planner.fmtMin(plan.totalDriveMin)} driving.\n")
                 for (d in plan.days) {
                     val g = data.gymById[d.gymId]; val c = d.campId?.let { data.campById[it] }

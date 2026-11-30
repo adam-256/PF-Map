@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -59,6 +60,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -92,6 +95,7 @@ fun TripScreen(vm: TripViewModel, onBack: () -> Unit) {
     var sheetDay by rememberSaveable { mutableStateOf<Int?>(null) }
     var bigMap by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var fitToken by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
 
@@ -107,6 +111,14 @@ fun TripScreen(vm: TripViewModel, onBack: () -> Unit) {
     }
     LaunchedEffect(s.selectedDay) {
         s.selectedDay?.let { d -> if (d >= 1) listState.animateScrollToItem((d - 1).coerceAtLeast(0)) }
+    }
+
+    var calendarDays by remember { mutableStateOf<List<com.pfmap.app.wander.WanderDay>?>(null) }
+    calendarDays?.takeIf { it.isNotEmpty() }?.let { days ->
+        CalendarDialog(s.trip?.name ?: "Trip", days, seed = s.trip?.name ?: "trip") { msg ->
+            calendarDays = null
+            msg?.let { scope.launch { snackbar.showSnackbar(it) } }
+        }
     }
 
     Scaffold(
@@ -143,6 +155,8 @@ fun TripScreen(vm: TripViewModel, onBack: () -> Unit) {
                                     ctx.startActivity(Intent.createChooser(send, "Share itinerary"))
                                 }
                             })
+                            DropdownMenuItem(text = { Text("Add to calendar") }, leadingIcon = { Icon(Icons.Filled.DateRange, null) },
+                                enabled = s.plan != null, onClick = { menu = false; calendarDays = vm.calendarDays() })
                             DropdownMenuItem(text = { Text("Re-check drive times") }, onClick = { menu = false; vm.replan() })
                             DropdownMenuItem(text = { Text("Reset to the original trip") }, onClick = { menu = false; vm.reset() })
                         }

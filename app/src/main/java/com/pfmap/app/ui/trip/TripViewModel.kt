@@ -84,6 +84,14 @@ class TripViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(TripUi())
     val ui: StateFlow<TripUi> = _ui.asStateFlow()
 
+    /** Timed days of the current plan, for the calendar. */
+    fun calendarDays(): List<com.pfmap.app.wander.WanderDay> {
+        val t = _ui.value.trip ?: return emptyList()
+        val p = _ui.value.plan ?: return emptyList()
+        val d = data ?: return emptyList()
+        return com.pfmap.app.wander.PlanCalendar.days(t, p, d)
+    }
+
     val camps: Map<String, Camp> get() = data?.campById.orEmpty()
     val clubs: Map<String, Club> get() = data?.gymById.orEmpty()
     val allClubs: List<Club> get() = data?.gyms.orEmpty()

@@ -110,4 +110,20 @@ class ComposerTest {
         assertEquals(3, c.days.size)
         assertTrue(c.days.all { it.camp != null })
     }
+
+    @Test fun planCalendarTimesAPlannerTrip() {
+        val (data, _, _) = world()
+        val trip = com.pfmap.app.trip.Trip(startDate = "2026-12-05", targetDays = 3,
+            stops = listOf(com.pfmap.app.trip.Stop("s", "Start", start.lat, start.lng), com.pfmap.app.trip.Stop("e", "End", end.lat, end.lng)),
+            legs = listOf(com.pfmap.app.trip.Leg(com.pfmap.app.trip.LegMode.FILL)),
+            rules = com.pfmap.app.trip.Rules(maxDriveMin = 240, maxToGymMin = 60))
+        val plan = com.pfmap.app.trip.Planner(data, DriveTimes()).plan(trip)
+        val days = PlanCalendar.days(trip, plan, data)
+        assertEquals(plan.days.size, days.size)
+        assertTrue(days.all { d -> d.events.any { it.kind == "shower" } })
+        assertTrue(days.dropLast(1).all { d -> d.events.any { it.kind == "camp" } })
+        assertTrue(days.last().events.none { it.kind == "camp" })
+        val ics = Ics.calendar("Cloud Wandering", days, "t")
+        assertTrue(ics.contains("SUMMARY:Planet Fitness · Town"))
+    }
 }

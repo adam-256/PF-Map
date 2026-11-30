@@ -71,7 +71,7 @@ object Ics {
         return "%sT%02d%02d%02dZ".format(date, sec / 3600, (sec / 60) % 60, sec % 60)
     }
 
-    private fun uid(seed: String, date: String, what: String): String {
+    fun uid(seed: String, date: String, what: String): String {
         val h = MessageDigest.getInstance("SHA-1").digest("$seed|$date|$what".toByteArray()).take(12).joinToString("") { "%02x".format(it) }
         return "$h@cloudwandering"
     }
