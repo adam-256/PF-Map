@@ -49,7 +49,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/osm"
           region=${{ matrix.region }}
           pbf="$RUNNER_TEMP/osm/$region.osm.pbf"
-          curl -fsSL --retry 3 -o "$pbf" "https://download.geofabrik.de/north-america/$region-latest.osm.pbf"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 20 -o "$pbf" "https://download.geofabrik.de/north-america/$region-latest.osm.pbf"
           osmium tags-filter "$pbf" \
             nwr/waterway=waterfall \
             nwr/natural=waterfall,cliff,bare_rock,rock,stone,arch,rock_shelter,cave_entrance,gorge,blockfield,boulder,scree,valley,peak,grassland,heath,wetland \
