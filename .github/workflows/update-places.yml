@@ -136,20 +136,21 @@ jobs:
         id: commit
         run: |
           [ -f data/places.json.gz ] || { echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0; }
-          git add data/places.json.gz data/places-meta.json
-          if git diff --cached --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Places unchanged."
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "Update places catalog ($(jq -r .count data/places-meta.json) places)"
-            for i in 1 2 3; do
-              git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break
-              sleep $((i * 10))
-            done
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4; do
+            # Commit only the data files, on top of whatever the branch has now (no rebase of a binary file).
+            git fetch -q origin "$GITHUB_REF_NAME"
+            git reset -q FETCH_HEAD
+            git add data/places.json.gz data/places-meta.json
+            if git diff --cached --quiet; then
+              echo "changed=false" >> "$GITHUB_OUTPUT"; echo "Places unchanged."; exit 0
+            fi
+            git commit -q -m "Update places catalog ($(jq -r .count data/places-meta.json) places)"
+            if git push origin "HEAD:$GITHUB_REF_NAME"; then echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+            sleep $((i * 10))
+          done
+          echo "::error::Couldn't push the places catalog"; exit 1
 
       - name: Publish places-data release
         if: github.ref_name == github.event.repository.default_branch && steps.commit.outputs.changed == 'true'
