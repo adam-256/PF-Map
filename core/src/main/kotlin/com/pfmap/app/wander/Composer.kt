@@ -85,6 +85,23 @@ data class WanderDay(
 @Serializable
 data class AreaSummary(val name: String, val lat: Double, val lng: Double, val score: Double, val goodPlaces: Int, val top: List<String>)
 
+/** A region worth building a trip around: a cluster of good places with a camp and a club in reach. */
+@Serializable
+data class Opportunity(
+    val name: String,
+    val lat: Double,
+    val lng: Double,
+    /** What one full day there is worth for this taste. */
+    val dayScore: Double,
+    val goodPlaces: Int,
+    val top: List<String>,
+    val mustSees: List<String>,
+    val driveMinFromStart: Int,
+    val nearestGym: String,
+    val gymMin: Int,
+    val camps: Int,
+)
+
 @Serializable
 data class Composition(
     val title: String,
@@ -234,6 +251,31 @@ class Composer(
             trip = trip,
             sources = listOf(catalog.about, "Camps: USFS, BLM, OpenStreetMap", "Clubs: All the Places, Overture Maps, OpenStreetMap", "Sun: NOAA solar equations"),
         )
+    }
+
+    /**
+     * Regions within [radiusKm] of [center], best first, for the broad stage of planning: where is the
+     * richest cluster for this taste that also has a camp and a club in reach?
+     */
+    fun explore(center: NamedPoint, radiusKm: Double, taste: Taste, campRadiusMin: Int = 40, maxToGymMin: Int = 60, limit: Int = 12): List<Opportunity> {
+        val c = LatLng(center.lat, center.lng)
+        val intent = Intent(start = center, startDate = "2026-01-01", taste = taste, campRadiusMin = campRadiusMin, maxToGymMin = maxToGymMin)
+        val ranked = Ranking.rank(catalog.along(listOf(c), radiusKm), taste).filter { it.score >= 0.2 }
+        val areas = buildAreas(ranked.take(1500), listOf(c), c, c, emptyList(), intent).filter { !it.isStart }
+        val tierMax = 3
+        val campMiles = times.maxCrowMiles(campRadiusMin * 1.3)
+        return areas.map { a ->
+            val gym = data.gyms.minByOrNull { Geo.miles(a.center.lat, a.center.lng, it.lat, it.lng) }
+            Opportunity(
+                name = a.name, lat = round(a.center.lat), lng = round(a.center.lng),
+                dayScore = round(value(picks(a.wide, 420, emptySet()))), goodPlaces = a.good,
+                top = a.wide.take(6).map { it.place.name }, mustSees = a.wide.filter { it.mustSee }.take(4).map { it.place.name },
+                driveMinFromStart = (times.minutes(c, a.center, 1) * pad).roundToInt(),
+                nearestGym = gym?.let { "${it.name} (${it.city})" } ?: "",
+                gymMin = gym?.let { (times.minutes(a.center, LatLng(it.lat, it.lng), 0) * pad).roundToInt() } ?: -1,
+                camps = data.camps.count { it.tier <= tierMax && Geo.miles(a.center, it.pos) <= campMiles },
+            )
+        }.sortedByDescending { it.dayScore }.take(limit)
     }
 
     // ---------------------------------------------------------------- places and areas

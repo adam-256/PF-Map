@@ -126,4 +126,13 @@ class ComposerTest {
         val ics = Ics.calendar("Cloud Wandering", days, "t")
         assertTrue(ics.contains("SUMMARY:Planet Fitness · Town"))
     }
+
+    @Test fun exploreRanksTheRichRegionFirst() {
+        val (data, cat, _) = world()
+        val ops = Composer(data, DriveTimes(), cat).explore(NamedPoint("Binghamton, NY", start.lat, start.lng), 400.0, taste)
+        assertTrue(ops.isNotEmpty())
+        assertTrue(ops.first().name, ops.first().name.contains("Place 2-"))
+        assertTrue(ops.first().goodPlaces >= 6)
+        assertTrue(ops.first().camps >= 1 && ops.first().gymMin >= 0)
+    }
 }

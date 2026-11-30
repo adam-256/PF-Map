@@ -21,6 +21,7 @@ class Mcp(private val tools: Tools, private val version: String) {
         1. Listen for taste. Call `subjects` and turn what they love into taste.likes weights (rocky places -> rocks, summit, quarry; moss,
            lichen and fungi -> moss; fields -> fields; gorges -> gorge). Favourite places they name are references for taste, not destinations,
            unless they ask to go there.
+           When they only know the mood, call `explore` and offer the best regions before fixing a route.
         2. Pin down the frame: start (geocode), end or heading, start date, days, daily drive limit, work hours per week, shower rules,
            recreation blocks. Look up any place they want to see with find_places(name=...) and put its id in mustSee.
         3. compose_trip with the intent. Show the plan as returned: every place, camp and club comes from the catalogs; never add places of

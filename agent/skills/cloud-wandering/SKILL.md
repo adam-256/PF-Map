@@ -22,6 +22,9 @@ Call `subjects`, then turn what they say into `taste.likes` weights (-1..1):
 Places they *love* (e.g. Mount Monadnock, Settlement Quarry Preserve) describe taste; they aren't destinations unless asked.
 Name words that delight go in `taste.keywords` (rocks, ledges, hemlock, glen).
 
+When they only know the mood ("somewhere rocky and mossy, a few hours southwest"), call `explore` from their
+start with that taste and offer the top regions: those become the heading, the end, or the recreation-day area.
+
 ## 2. Frame
 - `geocode` the start (and end, if any). Without an end, set `heading` ("southwest").
 - `startDate`, `days` ("a few days" ≈ 4–5), `maxDriveMin` (short on work days: 120–180).

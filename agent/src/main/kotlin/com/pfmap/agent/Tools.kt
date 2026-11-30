@@ -186,6 +186,26 @@ class Tools(private val engine: Engine) {
             ToolResult(text, TripJson.encodeToJsonElement(ListSerializer(com.pfmap.app.wander.ScoredPlace.serializer()), ranked))
         },
 
+        Tool("explore", "Explore regions",
+            "The broad first step: regions within reach of a point ranked by what a full day there is worth for a taste, each with its best " +
+                "places, must-sees, drive time, nearest Planet Fitness and camp count. Use it to suggest where to head, where an end point could be, " +
+                "or which area deserves whole recreation days.",
+            obj(null, listOf("near"), "near" to namedPointSchema, "radiusKm" to num("How far to look (default 200)."), "taste" to tasteSchema,
+                "limit" to int("Most regions (default 10)."))) { a ->
+            val o = a["near"] as? JsonObject ?: throw ToolError("near is required")
+            val center = com.pfmap.app.wander.NamedPoint(o.str("name") ?: "start", o.dbl("lat") ?: throw ToolError("near.lat"), o.dbl("lng") ?: throw ToolError("near.lng"))
+            val taste = (a["taste"] as? JsonObject)?.let { TripJson.decodeFromJsonElement(Taste.serializer(), it) } ?: Taste()
+            val ops = engine.composer(verify = false, withWeather = false).explore(center, (a.dbl("radiusKm") ?: 200.0).coerceIn(10.0, 600.0), taste,
+                limit = (a.int("limit") ?: 10).coerceIn(1, 30))
+            val text = if (ops.isEmpty()) "No regions with places for this taste (and a camp and club in reach) within range." else ops.joinToString("\n") { r ->
+                "- ${r.name.removePrefix("around ").replaceFirstChar { it.uppercase() }} (${"%.4f".format(r.lat)}, ${"%.4f".format(r.lng)}): day score ${"%.2f".format(r.dayScore)}, " +
+                    "${r.goodPlaces} good places, ${Planner.fmtMin(r.driveMinFromStart)} away; best: ${r.top.take(4).joinToString(", ")}" +
+                    (if (r.mustSees.isNotEmpty()) "; must-see: ${r.mustSees.joinToString(", ")}" else "") +
+                    "; ${r.camps} camps; PF ${r.nearestGym} ~${r.gymMin} min"
+            }
+            ToolResult(text, TripJson.encodeToJsonElement(ListSerializer(com.pfmap.app.wander.Opportunity.serializer()), ops))
+        },
+
         Tool("find_camps", "Find drive-in dispersed camps",
             "Drive-in dispersed camping areas (USFS, BLM designated roads, national-forest roads open to cars, OpenStreetMap) near a point, with the nearest Planet Fitness to each.",
             obj(null, listOf("near"), "near" to pointSchema, "radiusKm" to num("Radius (default 40)"),

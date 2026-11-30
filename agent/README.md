@@ -27,6 +27,7 @@ java -jar cloud-wandering-agent.jar call compose_trip @examples/binghamton-south
 | Tool | What it does |
 |---|---|
 | `subjects` | The taste vocabulary: rocks, summit, quarry, gorge, waterfall, moss (moss/lichen/fungi), fields, vista, wetland, caves, history |
+| `explore` | The broad step: regions ranked by what a day there is worth for a taste, with drive time, club and camps |
 | `geocode` | Town or address to coordinates |
 | `find_places` | Ranked places near a point, along a path, or by name; must-see vs hidden gem, and why |
 | `find_camps` / `find_gyms` | Drive-in dispersed camps (with the nearest Planet Fitness), and clubs |
