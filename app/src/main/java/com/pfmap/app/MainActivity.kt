@@ -15,6 +15,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import com.pfmap.app.companion.CompanionScreen
+import com.pfmap.app.companion.CompanionViewModel
 import com.pfmap.app.ui.MainScreen
 import com.pfmap.app.ui.MapViewModel
 import com.pfmap.app.ui.trip.TripScreen
@@ -23,6 +25,13 @@ import com.pfmap.app.ui.trip.TripViewModel
 class MainActivity : ComponentActivity() {
     private val vm: MapViewModel by viewModels()
     private val tripVm: TripViewModel by viewModels()
+    private val companionVm: CompanionViewModel by viewModels()
+    private val requested = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("screen")?.let { requested.value = it }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,9 +40,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             AppTheme {
                 // The app reopens on whichever screen was used last.
-                var screen by rememberSaveable { mutableStateOf(prefs.getString("screen", "map") ?: "map") }
+                var screen by rememberSaveable { mutableStateOf(intent?.getStringExtra("screen") ?: prefs.getString("screen", "map") ?: "map") }
                 fun go(to: String) { screen = to; prefs.edit().putString("screen", to).apply() }
-                if (screen == "trip") TripScreen(tripVm, onBack = { go("map") }) else MainScreen(vm, onOpenTrip = { go("trip") })
+                // A tapped check-in notification opens the companion.
+                requested.value?.let { go(it); requested.value = null }
+                when (screen) {
+                    "trip" -> TripScreen(tripVm, onBack = { go("map") })
+                    "companion" -> CompanionScreen(companionVm, onBack = { go("map") })
+                    else -> MainScreen(vm, onOpenTrip = { go("trip") }, onOpenCompanion = { go("companion") })
+                }
             }
         }
     }

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NearMe
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -83,7 +84,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(vm: MapViewModel, onOpenTrip: () -> Unit = {}) {
+fun MainScreen(vm: MapViewModel, onOpenTrip: () -> Unit = {}, onOpenCompanion: () -> Unit = {}) {
     val state by vm.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val focus = LocalFocusManager.current
@@ -228,13 +229,23 @@ fun MainScreen(vm: MapViewModel, onOpenTrip: () -> Unit = {}) {
             }
         }
 
-        // Trip planner entry.
-        ExtendedFloatingActionButton(
-            onClick = onOpenTrip,
-            icon = { Icon(Icons.Filled.Route, null) },
-            text = { Text("Trip planner") },
-            modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 24.dp),
-        )
+        // Trip planner and companion entries.
+        Column(
+            Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ExtendedFloatingActionButton(
+                onClick = onOpenCompanion,
+                icon = { Icon(Icons.Filled.Psychology, null) },
+                text = { Text("Companion") },
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            )
+            ExtendedFloatingActionButton(
+                onClick = onOpenTrip,
+                icon = { Icon(Icons.Filled.Route, null) },
+                text = { Text("Trip planner") },
+            )
+        }
 
         // Map buttons.
         Column(
