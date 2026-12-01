@@ -35,7 +35,7 @@ class LiteRtModel(
     private val modelPath: String,
     private val cacheDir: String,
     override val label: String,
-    override val contextTokens: Int = 16_384,
+    contextTokens: Int = 16_384,
     /** "gpu" (default; Pixel 10's GPU), "cpu", or "npu" for models compiled for the Tensor NPU. */
     private val backend: String = "gpu",
 ) : ChatModel {
@@ -46,6 +46,8 @@ class LiteRtModel(
     /** What the conversation has already processed (by message key). */
     private var seen: List<String> = emptyList()
     var backendInUse: String = ""; private set
+    /** The window actually allocated (smaller than asked if the phone couldn't fit it). */
+    override var contextTokens: Int = contextTokens; private set
 
     /** Loads the model; falls back to the CPU if the GPU path fails. Takes several seconds. */
     @Synchronized
@@ -53,13 +55,14 @@ class LiteRtModel(
         if (engine != null) return
         val order = when (backend) { "cpu" -> listOf("cpu"); "npu" -> listOf("npu", "gpu", "cpu"); else -> listOf("gpu", "cpu") }
         var last: Throwable? = null
-        for (b in order) {
+        for (b in order) for (window in listOf(contextTokens, contextTokens / 2, 8_192).distinct().filter { it <= contextTokens }) {
             try {
                 val be: Backend = when (b) { "cpu" -> Backend.CPU(); "npu" -> Backend.NPU(); else -> Backend.GPU() }
-                val e = Engine(EngineConfig(modelPath = modelPath, backend = be, maxNumTokens = contextTokens, cacheDir = cacheDir))
+                val e = Engine(EngineConfig(modelPath = modelPath, backend = be, maxNumTokens = window, cacheDir = cacheDir))
                 e.initialize()
                 engine = e
                 backendInUse = b
+                contextTokens = window
                 return
             } catch (t: Throwable) {
                 last = t

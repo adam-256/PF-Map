@@ -30,12 +30,12 @@ object ModelCatalog {
     val GEMMA4_E4B = ModelOption(
         "gemma-4-e4b", "Gemma 4 E4B",
         "Google's strongest open model for phones. Best on a Pixel 10. A few GB.",
-        "litert-community/gemma-4-E4B-it-litert-lm", "gemma-4-E4B-it.litertlm", minRamGb = 10, contextTokens = 16_384,
+        "litert-community/gemma-4-E4B-it-litert-lm", "gemma-4-E4B-it.litertlm", minRamGb = 10, contextTokens = 32_768,
     )
     val GEMMA4_E2B = ModelOption(
         "gemma-4-e2b", "Gemma 4 E2B",
         "Lighter and faster, a bit less capable. For phones with less memory.",
-        "litert-community/gemma-4-E2B-it-litert-lm", "gemma-4-E2B-it.litertlm", minRamGb = 6, contextTokens = 8_192,
+        "litert-community/gemma-4-E2B-it-litert-lm", "gemma-4-E2B-it.litertlm", minRamGb = 6, contextTokens = 16_384,
     )
     val ALL = listOf(GEMMA4_E4B, GEMMA4_E2B)
 
