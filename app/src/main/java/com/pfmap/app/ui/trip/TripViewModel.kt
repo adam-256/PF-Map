@@ -84,6 +84,12 @@ class TripViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(TripUi())
     val ui: StateFlow<TripUi> = _ui.asStateFlow()
 
+    /** (camps passing the camp filters of [r], all camps). */
+    fun campsPassing(r: Rules): Pair<Int, Int>? {
+        val d = data ?: return null
+        return d.camps.count { com.pfmap.app.trip.CampFacts.allowed(it, r) } to d.camps.size
+    }
+
     /** Timed days of the current plan, for the calendar. */
     suspend fun calendarDays(): List<com.pfmap.app.wander.WanderDay> {
         val t = _ui.value.trip ?: return emptyList()
@@ -390,6 +396,7 @@ class TripViewModel(app: Application) : AndroidViewModel(app) {
             }
             FixKind.LENGTHEN_TRIP -> edit { it.copy(targetDays = fix.value) }
             FixKind.ALLOW_PRIMITIVE -> edit { it.copy(rules = it.rules.copy(verifiedOnly = false)) }
+            FixKind.ALLOW_PAID -> edit { it.copy(rules = it.rules.copy(freeOnly = false)) }
             FixKind.RAISE_DRIVE_LIMIT -> edit { it.copy(rules = it.rules.copy(maxDriveMin = fix.value)) }
             FixKind.RAISE_GYM_LIMIT -> edit { it.copy(rules = it.rules.copy(maxToGymMin = fix.value)) }
             FixKind.RETRY_ROUTING -> replan()

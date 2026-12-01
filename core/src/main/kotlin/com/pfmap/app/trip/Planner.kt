@@ -83,7 +83,6 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
         }
         val nextStays = next?.stayedPut == true
         val region = stayRegion(trip, d)
-        val tierMax = if (trip.rules.verifiedOnly) 2 else 3
         val maxCrow = times.maxCrowMiles(cap / pad)
         val from = visit ?: gym.pos()
 
@@ -106,7 +105,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
         val curTotal = current?.let { inDrive(it) + outDrive(it) } ?: INF
         val out = ArrayList<Pair<Alternative, Double>>()
         for (c in data.camps) {
-            if (c.id in trip.avoidCamps || (c.tier > tierMax && c.id != d.campId)) continue
+            if (c.id in trip.avoidCamps || (!CampFacts.allowed(c, trip.rules) && c.id != d.campId)) continue
             if (fastMiles(from.lat, from.lng, c.lat, c.lng) > maxCrow) continue
             if (nextNight != null && !nextStays && fastMiles(c.lat, c.lng, nextNight.lat, nextNight.lng) > maxCrow * 1.1) continue
             if (region != null && times.minutes(region.pos, c.pos, 1) * pad > region.radiusMin && c.id != d.campId) continue
@@ -240,7 +239,6 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
         val regions = HashMap<Int, BooleanArray>()
 
         init {
-            val tierMax = if (rules.verifiedOnly) 2 else 3
             val pinned = trip.pins.mapNotNull { it.campId }.filter { it !in trip.avoidCamps }.toSet()
             val legCrow = DoubleArray(stops.size - 1) { Geo.miles(stops[it].pos, stops[it + 1].pos) }
             val stayRadiusCrow = stops.map { if (it.anchored) times.maxCrowMiles(it.radiusMin / pad) else 0.0 }
@@ -257,7 +255,7 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             val raw = ArrayList<Raw>()
             for (c in data.camps) {
                 val isPinned = c.id in pinned
-                if (!isPinned && (c.id in trip.avoidCamps || c.tier > tierMax || !corridor(c))) continue
+                if (!isPinned && (c.id in trip.avoidCamps || !CampFacts.allowed(c, rules) || !corridor(c))) continue
                 var gyms = gymsNear(c.pos, 1, gymLimit / pad, trip.avoidGyms, GYMS_PER_CAMP)
                 if (gyms.isEmpty()) {
                     if (!isPinned) continue
@@ -728,6 +726,10 @@ class Planner(private val data: TripData, private val times: DriveTimes) {
             if (soft && rules.verifiedOnly) {
                 extra += Problem(0, Severity.INFO, "Including free primitive sites gives the planner more options.",
                     Fix(FixKind.ALLOW_PRIMITIVE, "Include primitive sites"))
+            }
+            if (soft && rules.freeOnly) {
+                extra += Problem(0, Severity.INFO, "Allowing paid sites (such as Pennsylvania's \$10-a-night state forest roadside sites) gives the planner more options.",
+                    Fix(FixKind.ALLOW_PAID, "Allow paid sites"))
             }
             return finish(trip, drafts, legDays.toList(), extra)
         }

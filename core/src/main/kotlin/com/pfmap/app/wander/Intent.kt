@@ -90,12 +90,24 @@ data class Intent(
     /** A Planet Fitness within this many minutes of each camp. */
     val maxToGymMin: Int = 45,
     val verifiedCampsOnly: Boolean = false,
+    /** Only camps a car can drive to. */
+    val driveInOnly: Boolean = true,
+    /** Only camps where sleeping in a motor vehicle is allowed. */
+    val vehicleOnly: Boolean = true,
+    /** Only free camps. */
+    val freeOnly: Boolean = true,
     val work: WorkPlan = WorkPlan(),
     val shower: ShowerPlan = ShowerPlan(),
     val recBlocks: List<RecBlock> = emptyList(),
     val overrides: List<DayOverride> = emptyList(),
     /** Earliest start of a morning, "HH:mm" (default: the start of golden hour, not before 06:00). */
     val earliestStart: String = "",
+)
+
+/** The planner rules an intent implies, for camp filtering. */
+fun Intent.campRules(): com.pfmap.app.trip.Rules = com.pfmap.app.trip.Rules(
+    maxDriveMin = maxDriveMin, maxToGymMin = maxToGymMin, verifiedOnly = verifiedCampsOnly,
+    driveInOnly = driveInOnly, vehicleOnly = vehicleOnly, freeOnly = freeOnly,
 )
 
 object Weekdays {

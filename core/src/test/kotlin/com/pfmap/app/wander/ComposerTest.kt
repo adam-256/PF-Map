@@ -28,8 +28,8 @@ class ComposerTest {
                 val subj = when (i % 3) { 0 -> mapOf("rocks" to 1.0, "moss" to 0.45); 1 -> mapOf("gorge" to 1.0, "moss" to 0.5); else -> mapOf("moss" to 0.9) }
                 places += Place("osm:n${++n}", "Place $k-$i", p.lat, p.lng, "rock formation", subj, fame = if (i == 0) 4 else 0, quality = 0.6)
             }
-            camps += Camp("camp$k", "Camp $k", c.lat + 0.03, c.lng - 0.03, tier = 1, src = "usfs")
-            camps += Camp("camp${k}b", "Camp ${k}b", c.lat - 0.03, c.lng + 0.03, tier = 1, src = "usfs")
+            camps += Camp("camp$k", "Camp $k", c.lat + 0.03, c.lng - 0.03, tier = 1, src = "usfs", road = 25)
+            camps += Camp("camp${k}b", "Camp ${k}b", c.lat - 0.03, c.lng + 0.03, tier = 1, src = "usfs", road = 25)
             clubs += Club("pf$k", "Planet Fitness Town$k", city = "Town$k", state = if (k == 0) "NY" else "PA",
                 lat = c.lat + gymOffsetDeg, lng = c.lng + gymOffsetDeg)
         }

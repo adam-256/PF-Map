@@ -20,6 +20,12 @@ data class Camp(
     val land: String = "",
     /** Metres to the nearest road a car can route on; -1 if unchecked. */
     val road: Int = -1,
+    /** "free" | "paid" | "" (the source doesn't say). */
+    val fee: String = "",
+    /** Sleeping in a motor vehicle: "yes" | "no" | "". */
+    val vehicle: String = "",
+    /** "drive" (a car reaches the site) | "walk" | "". */
+    val access: String = "",
 ) {
     val pos: LatLng get() = LatLng(lat, lng)
 
@@ -112,6 +118,12 @@ data class Rules(
     val padPercent: Int = 10,
     /** Only official / explicitly dispersed sites (tiers 1-2). */
     val verifiedOnly: Boolean = false,
+    /** Only sites a car can drive to (not park-and-walk). */
+    val driveInOnly: Boolean = true,
+    /** Only sites where sleeping in a motor vehicle is allowed. */
+    val vehicleOnly: Boolean = true,
+    /** Only free sites. */
+    val freeOnly: Boolean = true,
     val pace: Pace = Pace.BALANCED,
 )
 
@@ -190,7 +202,7 @@ data class PlanDay(
 enum class Severity { INFO, WARN, ERROR }
 
 @Serializable
-enum class FixKind { ADD_DAY_TO_LEG, LENGTHEN_TRIP, ALLOW_PRIMITIVE, RAISE_DRIVE_LIMIT, RAISE_GYM_LIMIT, RETRY_ROUTING }
+enum class FixKind { ADD_DAY_TO_LEG, LENGTHEN_TRIP, ALLOW_PRIMITIVE, RAISE_DRIVE_LIMIT, RAISE_GYM_LIMIT, RETRY_ROUTING, ALLOW_PAID }
 
 @Serializable
 data class Fix(val kind: FixKind, val label: String, val leg: Int = -1, val value: Int = 0)

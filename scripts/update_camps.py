@@ -137,7 +137,16 @@ def make_camp(cid: str, name: str, lat: float, lng: float, tier: int, src: str, 
         "note": clean(note)[:160],
         "land": "",
         "road": -1,
+        # What the planner's filters need, "" where the source doesn't say:
+        "fee": "",      # free | paid
+        "vehicle": "",  # yes | no  (legal to sleep in a motor vehicle at the site)
+        "access": "",   # drive | walk  (a car reaches the site itself)
     }
+
+
+def set_facts(c: dict, fee: str = "", vehicle: str = "", access: str = "") -> dict:
+    c["fee"], c["vehicle"], c["access"] = fee, vehicle, access
+    return c
 
 
 # ---------------------------------------------------------------------------- ArcGIS
@@ -276,7 +285,8 @@ def from_usfs_recreation() -> list[dict]:
             c = make_camp(f"fs-{rid}", name, p[0], p[1], 1, "usfs", area,
                           pick(a, "RECAREAURL", "URL"), season_text(a), desc)
             if c:
-                camps.append(c)
+                paid = re.search(r"\$\s?\d|fee (is )?required|fees? (apply|charged)|per night", desc, re.I) and not re.search(r"no fee|free", desc, re.I)
+                camps.append(set_facts(c, "paid" if paid else "free", "yes", ""))
         if feats:
             break  # the first layer with an activity field is the point layer
     return camps
@@ -389,7 +399,7 @@ def from_blm_routes(clubs: list[tuple[float, float]]) -> list[dict]:
                       f"BLM land, {i['state']}" if i["state"] else "BLM land", "", "", "; ".join(bits))
         if c:
             c["land"] = "Bureau of Land Management"
-            camps.append(c)
+            camps.append(set_facts(c, "free", "yes", "drive"))
     print(f"BLM: {len(camps)} spots along designated roads", file=sys.stderr)
     return camps
 
@@ -428,7 +438,7 @@ def from_usfs_mvum(clubs: list[tuple[float, float]]) -> list[dict]:
                       i["forest"], "", season, "; ".join(bits))
         if c:
             c["land"] = i["forest"]
-            camps.append(c)
+            camps.append(set_facts(c, "free", "yes", "drive"))
     print(f"USFS: {len(camps)} spots along passenger-car forest roads", file=sys.stderr)
     return camps
 
@@ -499,6 +509,27 @@ def classify_osm(tags: dict) -> tuple[int, str] | None:
     return None
 
 
+def osm_facts(tags: dict) -> tuple[str, str, str]:
+    """(fee, vehicle, access) from a camp site's tags; "" where the tags don't say."""
+    low = {k: clean(v).lower() for k, v in tags.items()}
+    fee = "free" if low.get("fee") == "no" or low.get("charge") in ("0", "none", "free") else (
+        "paid" if low.get("fee", "").startswith(("yes", "$")) else "")
+    yes = lambda k: low.get(k) in ("yes", "designated", "permissive")
+    if any(yes(k) for k in ("caravans", "motorhome", "motor_vehicle", "motorcar", "car", "vehicle")):
+        vehicle = "yes"
+    elif low.get("tents") == "only" or (low.get("caravans") == "no" and low.get("motorhome") in ("no", "")):
+        vehicle = "no"
+    else:
+        vehicle = ""
+    if low.get("walk_in") == "yes" or low.get("backcountry") == "yes" or low.get("motor_vehicle") in ("no", "private"):
+        access = "walk"
+    elif vehicle == "yes" or low.get("parking") in ("yes", "street_side", "lane") or low.get("drive_in") == "yes":
+        access = "drive"
+    else:
+        access = ""
+    return fee, vehicle, access
+
+
 def parse_overpass(data: dict) -> list[dict]:
     camps = []
     for e in data.get("elements", []):
@@ -528,7 +559,7 @@ def parse_overpass(data: dict) -> list[dict]:
         c = make_camp(f"osm-{e['type'][0]}{e['id']}", name, float(lat), float(lng), tier, "osm", area, url,
                       clean(tags.get("opening_hours") or tags.get("seasonal") or ""), "; ".join(notes))
         if c:
-            camps.append(c)
+            camps.append(set_facts(c, *osm_facts(tags)))
     return camps
 
 
@@ -797,12 +828,13 @@ def from_pa_dcnr() -> list[dict]:
             n = pick(a, "NumberVehicles")
             if n and n not in ("0", "None"):
                 extras.append(f"{n} vehicles")
-            note = "PA state forest motorized site; needs a DCNR state forest camping permit" + (f" ({', '.join(extras)})" if extras else "") + "."
+            note = ("PA state forest motorized roadside site: reserve through DCNR, $10/night for PA residents, $15 for non-residents"
+                    + (f" ({', '.join(extras)})" if extras else "") + ".")
             c = make_camp(f"pa-{pick(a, 'OBJECTID') or site}", name, p[0], p[1], 1, "pa-sf", land,
                           "https://www.dcnr.pa.gov/StateForests/ThingsToDo/Camping/Pages/default.aspx", "", note)
             if c:
                 c["land"] = land
-                camps.append(c)
+                camps.append(set_facts(c, "paid", "yes", "drive"))
                 kept += 1
         print(f"PA DCNR {url}: {kept} motorized of {len(feats)} designated campsites", file=sys.stderr)
     return camps
@@ -832,7 +864,9 @@ def from_ny_dec() -> list[dict]:
                           "NYS DEC designated site: free, no permit up to 3 nights; camp at the yellow 'Camp Here' disk.")
             if c:
                 c["land"] = unit
-                camps.append(c)
+                text = " ".join(pick(a, k) for k in ("NAME", "DESCRIP", "NOTES", "ASSET"))
+                roadside = bool(re.search(r"roadside|drive[- ]?(in|up)|car camp|vehicle", text, re.I))
+                camps.append(set_facts(c, "free", "yes" if roadside else "", "drive" if roadside else ""))
         print(f"NY DEC {url}: {len(feats)} primitive campsites", file=sys.stderr)
     return camps
 

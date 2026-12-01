@@ -149,7 +149,7 @@ fun TripEditor(vm: TripViewModel, state: TripUi) {
         }
 
         Section("Daily rules")
-        RulesEditor(trip.rules, vm::setRules)
+        RulesEditor(trip.rules, vm.campsPassing(trip.rules), vm::setRules)
 
         Section("Your choices")
         val pinned = trip.pins.size
@@ -241,7 +241,7 @@ private fun LegRow(i: Int, leg: Leg, resolved: Int?, toName: String, onChange: (
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RulesEditor(rules: Rules, onChange: (Rules) -> Unit) {
+private fun RulesEditor(rules: Rules, campCount: Pair<Int, Int>?, onChange: (Rules) -> Unit) {
     var drive by remember(rules.maxDriveMin) { mutableFloatStateOf(rules.maxDriveMin.toFloat()) }
     var gym by remember(rules.maxToGymMin) { mutableFloatStateOf(rules.maxToGymMin.toFloat()) }
     var padPct by remember(rules.padPercent) { mutableFloatStateOf(rules.padPercent.toFloat()) }
@@ -281,6 +281,24 @@ private fun RulesEditor(rules: Rules, onChange: (Rules) -> Unit) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(rules.verifiedOnly, { onChange(rules.copy(verifiedOnly = it)) })
+    }
+    RuleSwitch("Car can reach the site", "Drop sites you'd park near and walk to (more than ~60 m from a drivable road, or mapped as walk-in).",
+        rules.driveInOnly) { onChange(rules.copy(driveInOnly = it)) }
+    RuleSwitch("Sleeping in a vehicle allowed", "Only sites where the managing agency allows camping in a car or van. Sites whose rules aren't known are dropped.",
+        rules.vehicleOnly) { onChange(rules.copy(vehicleOnly = it)) }
+    RuleSwitch("Free sites only", "Drop paid sites, such as Pennsylvania state forest roadside sites (\$10/night residents, \$15 others).",
+        rules.freeOnly) { onChange(rules.copy(freeOnly = it)) }
+    campCount?.let { (ok, total) -> Hint("$ok of $total camps pass these filters.") }
+}
+
+@Composable
+private fun RuleSwitch(title: String, blurb: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(blurb, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(on, onChange)
     }
 }
 

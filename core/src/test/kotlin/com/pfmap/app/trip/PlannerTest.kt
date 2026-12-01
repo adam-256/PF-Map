@@ -12,8 +12,8 @@ class PlannerTest {
     private val gyms = towns.mapIndexed { i, p -> Club(id = "g$i", name = "Planet Fitness Town $i", lat = p.lat, lng = p.lng) }
     private val camps = towns.flatMapIndexed { i, p ->
         listOf(
-            Camp("c$i-a", "Camp $i A", p.lat + 0.12, p.lng + 0.05, tier = 1, src = "usfs"),
-            Camp("c$i-b", "Camp $i B", p.lat - 0.15, p.lng - 0.08, tier = 3, src = "osm"),
+            Camp("c$i-a", "Camp $i A", p.lat + 0.12, p.lng + 0.05, tier = 1, src = "usfs", road = 20),
+            Camp("c$i-b", "Camp $i B", p.lat - 0.15, p.lng - 0.08, tier = 3, src = "osm", road = 30, fee = "free", vehicle = "yes"),
         )
     }
     private val data = TripData(camps, gyms)

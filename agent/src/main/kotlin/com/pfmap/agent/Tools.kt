@@ -93,6 +93,9 @@ private val intentSchema = obj(
     "campRadiusMin" to int("Camp within this many minutes of the next morning's area (default 35)."),
     "maxToGymMin" to int("A Planet Fitness within this many minutes of each camp (default 45)."),
     "verifiedCampsOnly" to bool("Only official or explicitly dispersed camps (no OSM primitive spots)."),
+    "driveInOnly" to bool("Only camps a car drives to, not park-and-walk (default true)."),
+    "vehicleOnly" to bool("Only camps where sleeping in a motor vehicle is allowed (default true)."),
+    "freeOnly" to bool("Only free camps (default true; e.g. Pennsylvania state forest roadside sites cost \$10-15 a night)."),
     "work" to obj("Paid work to fit in.", emptyList(),
         "label" to str("Name of the work, e.g. DoorDash."),
         "weeklyHours" to num("Hours per Monday–Sunday week; 0 = none."),
@@ -209,11 +212,15 @@ class Tools(private val engine: Engine) {
         Tool("find_camps", "Find drive-in dispersed camps",
             "Drive-in dispersed camping areas (USFS, BLM designated roads, national-forest roads open to cars, OpenStreetMap) near a point, with the nearest Planet Fitness to each.",
             obj(null, listOf("near"), "near" to pointSchema, "radiusKm" to num("Radius (default 40)"),
-                "verifiedOnly" to bool("Only official / explicitly dispersed sites"), "limit" to int("Most results (default 15)"))) { a ->
+                "verifiedOnly" to bool("Only official / explicitly dispersed sites"),
+                "driveInOnly" to bool("Only sites a car drives to (default true)"),
+                "vehicleOnly" to bool("Only sites where sleeping in a vehicle is allowed (default true)"),
+                "freeOnly" to bool("Only free sites (default true)"), "limit" to int("Most results (default 15)"))) { a ->
             val p = req(a, "near")
             val radiusMi = (a.dbl("radiusKm") ?: 40.0) / 1.609
-            val tierMax = if (a.bool("verifiedOnly") == true) 2 else 3
-            val camps = engine.tripData().camps.filter { it.tier <= tierMax && Geo.miles(p, it.pos) <= radiusMi }
+            val rules = com.pfmap.app.trip.Rules(verifiedOnly = a.bool("verifiedOnly") == true, driveInOnly = a.bool("driveInOnly") != false,
+                vehicleOnly = a.bool("vehicleOnly") != false, freeOnly = a.bool("freeOnly") != false)
+            val camps = engine.tripData().camps.filter { com.pfmap.app.trip.CampFacts.allowed(it, rules) && Geo.miles(p, it.pos) <= radiusMi }
                 .sortedWith(compareBy<Camp> { it.tier }.thenBy { Geo.miles(p, it.pos) }).take((a.int("limit") ?: 15).coerceIn(1, 100))
             val rows = camps.map { c ->
                 val g = nearestGym(c.pos)
@@ -221,12 +228,13 @@ class Tools(private val engine: Engine) {
                 buildJsonObject {
                     put("id", c.id); put("name", c.name); put("lat", c.lat); put("lng", c.lng); put("tier", c.tier); put("source", c.sourceLabel)
                     put("place", c.place); put("season", c.season); put("note", c.note); put("url", c.url)
+                    put("facts", com.pfmap.app.trip.CampFacts.summary(c))
                     put("milesAway", (Geo.miles(p, c.pos) * 10).roundToInt() / 10.0)
                     g?.let { put("nearestGym", it.name); put("gymAddress", it.fullAddress); put("gymDriveMin", gm) }
                 }
             }
             val text = if (camps.isEmpty()) "No camps within ${(radiusMi * 1.609).roundToInt()} km." else camps.zip(rows).joinToString("\n") { (c, r) ->
-                "- ${c.name} [${c.id}] · ${c.sourceLabel}${if (c.place.isNotBlank()) " · ${c.place}" else ""} · ${(Geo.miles(p, c.pos)).roundToInt()} mi away" +
+                "- ${c.name} [${c.id}] · ${c.sourceLabel}${if (c.place.isNotBlank()) " · ${c.place}" else ""} · ${(Geo.miles(p, c.pos)).roundToInt()} mi away · ${com.pfmap.app.trip.CampFacts.summary(c)}" +
                     (r["nearestGym"]?.jsonPrimitive?.contentOrNull?.let { " · nearest PF: $it (~${r["gymDriveMin"]} min)" } ?: "")
             }
             ToolResult(text, JsonArray(rows))

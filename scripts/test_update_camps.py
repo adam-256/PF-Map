@@ -97,6 +97,18 @@ class StateSourcesTest(unittest.TestCase):
         self.assertLessEqual(u.STATE_SITE_MAX_M["ny-dec"], 300)
 
 
+class CampFactsTest(unittest.TestCase):
+    def test_osm_tags_give_fee_vehicle_access(self):
+        self.assertEqual(u.osm_facts({"fee": "no", "caravans": "yes"}), ("free", "yes", "drive"))
+        self.assertEqual(u.osm_facts({"tents": "only"}), ("", "no", ""))
+        self.assertEqual(u.osm_facts({"walk_in": "yes"}), ("", "", "walk"))
+        self.assertEqual(u.osm_facts({}), ("", "", ""))
+
+    def test_every_camp_has_fact_fields(self):
+        c = u.make_camp("x", "X", 41.0, -78.0, 3, "osm")
+        self.assertEqual((c["fee"], c["vehicle"], c["access"]), ("", "", ""))
+
+
 
 if __name__ == "__main__":
     unittest.main()

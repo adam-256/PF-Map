@@ -169,13 +169,13 @@ class Composer(
      */
     private fun campGym(c: LatLng, intent: Intent): Pair<Double, Club?> {
         val campMiles = times.maxCrowMiles(intent.campRadiusMin * 1.1)
-        val tierMax = if (intent.verifiedCampsOnly) 2 else 3
+        val rules = intent.campRules()
         val gyms = data.gyms.filter { Geo.miles(c.lat, c.lng, it.lat, it.lng) <= campMiles + 60 }
         if (gyms.isEmpty()) return 999.0 to null
         var best = 999.0
         var bestGym: Club? = null
         for (camp in data.camps) {
-            if (camp.tier > tierMax || Geo.miles(c, camp.pos) > campMiles) continue
+            if (!com.pfmap.app.trip.CampFacts.allowed(camp, rules) || Geo.miles(c, camp.pos) > campMiles) continue
             // The planner only uses camps within the radius by drive time, not as the crow flies.
             if (times.minutes(c, camp.pos, 1) * pad > intent.campRadiusMin) continue
             for (g in gyms.sortedBy { Geo.miles(camp.lat, camp.lng, it.lat, it.lng) }.take(3)) {
@@ -338,12 +338,14 @@ class Composer(
      * Regions within [radiusKm] of [center], best first, for the broad stage of planning: where is the
      * richest cluster for this taste that also has a camp and a club in reach?
      */
-    fun explore(center: NamedPoint, radiusKm: Double, taste: Taste, campRadiusMin: Int = 40, maxToGymMin: Int = 60, limit: Int = 12): List<Opportunity> {
+    fun explore(center: NamedPoint, radiusKm: Double, taste: Taste, campRadiusMin: Int = 40, maxToGymMin: Int = 60, limit: Int = 12,
+                filters: com.pfmap.app.trip.Rules = com.pfmap.app.trip.Rules()): List<Opportunity> {
         val c = LatLng(center.lat, center.lng)
-        val intent = Intent(start = center, startDate = "2026-01-01", taste = taste, campRadiusMin = campRadiusMin, maxToGymMin = maxToGymMin)
+        val intent = Intent(start = center, startDate = "2026-01-01", taste = taste, campRadiusMin = campRadiusMin, maxToGymMin = maxToGymMin,
+            verifiedCampsOnly = filters.verifiedOnly, driveInOnly = filters.driveInOnly, vehicleOnly = filters.vehicleOnly, freeOnly = filters.freeOnly)
+        val rules = intent.campRules()
         val ranked = Ranking.rank(catalog.along(listOf(c), radiusKm), taste).filter { it.score >= 0.2 }
         val areas = buildAreas(ranked.take(1500), listOf(c), c, c, emptyList(), intent).filter { !it.isStart }
-        val tierMax = 3
         val campMiles = times.maxCrowMiles(campRadiusMin * 1.3)
         return areas.map { a ->
             val gym = data.gyms.minByOrNull { Geo.miles(a.center.lat, a.center.lng, it.lat, it.lng) }
@@ -354,7 +356,7 @@ class Composer(
                 driveMinFromStart = (times.minutes(c, a.center, 1) * pad).roundToInt(),
                 nearestGym = gym?.let { "${it.name} (${it.city})" } ?: "",
                 gymMin = gym?.let { (times.minutes(a.center, LatLng(it.lat, it.lng), 0) * pad).roundToInt() } ?: -1,
-                camps = data.camps.count { it.tier <= tierMax && Geo.miles(a.center, it.pos) <= campMiles },
+                camps = data.camps.count { com.pfmap.app.trip.CampFacts.allowed(it, rules) && Geo.miles(a.center, it.pos) <= campMiles },
             )
         }.sortedByDescending { it.dayScore }.take(limit)
     }
@@ -478,8 +480,8 @@ class Composer(
     private fun hasCampAndGym(c: LatLng, intent: Intent): Boolean {
         val campMiles = times.maxCrowMiles(intent.campRadiusMin * 1.3)
         val gymMiles = times.maxCrowMiles((intent.campRadiusMin + intent.maxToGymMin) * 1.3)
-        val tierMax = if (intent.verifiedCampsOnly) 2 else 3
-        return data.camps.any { it.tier <= tierMax && Geo.miles(c, it.pos) <= campMiles } &&
+        val rules = intent.campRules()
+        return data.camps.any { com.pfmap.app.trip.CampFacts.allowed(it, rules) && Geo.miles(c, it.pos) <= campMiles } &&
             data.gyms.any { Geo.miles(c.lat, c.lng, it.lat, it.lng) <= gymMiles }
     }
 
@@ -699,7 +701,8 @@ class Composer(
         return Trip(
             name = intent.title, startDate = intent.startDate, targetDays = total, stops = stops, legs = legs,
             rules = Rules(maxDriveMin = intent.maxDriveMin, maxToGymMin = intent.maxToGymMin, maxNightsPerCamp = 3,
-                padPercent = 10, verifiedOnly = intent.verifiedCampsOnly, pace = Pace.BALANCED),
+                padPercent = 10, verifiedOnly = intent.verifiedCampsOnly, pace = Pace.BALANCED,
+                driveInOnly = intent.driveInOnly, vehicleOnly = intent.vehicleOnly, freeOnly = intent.freeOnly),
         )
     }
 

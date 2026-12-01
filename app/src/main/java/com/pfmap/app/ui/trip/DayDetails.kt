@@ -181,6 +181,7 @@ private fun Step(icon: ImageVector, tint: Color, title: String, subtitle: String
 private fun CampFacts(camp: Camp, day: PlanDay) {
     val facts = buildList {
         if (day.stayedPut) add("Same camp as last night")
+        add(com.pfmap.app.trip.CampFacts.summary(camp).replaceFirstChar { it.uppercase() })
         if (camp.land.isNotBlank() && camp.land != camp.area) add("On ${camp.land}")
         if (camp.road > 150) add("About ${camp.road} m from the nearest paved or graded road; expect a dirt track")
         if (camp.season.isNotBlank()) add("Season: ${camp.season}")
