@@ -780,7 +780,8 @@ def from_pa_dcnr() -> list[dict]:
             p = point_of(f, a)
             if not p:
                 continue
-            forest = title(pick(a, "ParkResForestName", "FOREST", "FOREST_NAME", "SF_NAME").replace("-", " ").replace("_", " "))
+            raw_forest = pick(a, "ParkResForestName", "FOREST", "FOREST_NAME", "SF_NAME").replace("-", " ").replace("_", " ")
+            forest = " ".join(w if w.isupper() and len(w) <= 4 else w.capitalize() for w in raw_forest.split())
             if forest and "forest" not in forest.lower():
                 forest += " State Forest"
             district = pick(a, "DistrictNumber")
