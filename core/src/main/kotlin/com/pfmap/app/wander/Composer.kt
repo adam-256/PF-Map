@@ -308,7 +308,14 @@ class Composer(
             }
         }
         val choice = best?.let {
-            if (it.block == null) "Moving on each day scored best" + (if (intent.recBlocks.isNotEmpty()) " (no area was rich enough to give up whole days to)." else ".")
+            if (it.block == null) {
+                val blockAlt = options.filter { o -> o.block != null }.maxByOrNull { o -> o.value }
+                when {
+                    blockAlt != null -> "Moving on each day scored a little better than ${blockAlt.label.lowercase().replace("recreation", "taking")} off for recreation (${"%.2f".format(it.value)} vs ${"%.2f".format(blockAlt.value)}); ask for the block to see that version."
+                    intent.recBlocks.isNotEmpty() -> "Moving on each day: no area along the way was rich enough to give up whole days to."
+                    else -> "Moving on each day."
+                }
+            }
             else {
                 val firstRec = it.recDays.min()
                 val m = morningAreas(it.runs, intent.days)

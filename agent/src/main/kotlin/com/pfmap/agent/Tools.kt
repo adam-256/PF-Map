@@ -293,7 +293,10 @@ class Tools(private val engine: Engine) {
             val intentEl = a["intent"] as? JsonObject ?: throw ToolError("intent is required")
             val intent = runCatching { TripJson.decodeFromJsonElement(Intent.serializer(), intentEl) }.getOrElse { throw ToolError("Bad intent: ${it.message}") }
             runCatching { Dates.toEpochDay(intent.startDate) }.getOrElse { throw ToolError("startDate must be yyyy-MM-dd") }
-            val c = engine.composer(a.bool("verifyDrives") == true, a.bool("weather") != false).compose(intent)
+            val verify = a.bool("verifyDrives") == true
+            // With real routes, compose twice: the first pass calibrates drive times for the area choices of the second.
+            if (verify) engine.composer(true, false).compose(intent)
+            val c = engine.composer(verify, a.bool("weather") != false).compose(intent)
             engine.saveRoutes()
             val id = tripId(intent)
             engine.saveComposition(id, c)
