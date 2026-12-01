@@ -1,5 +1,6 @@
 package com.pfmap.agent
 
+import com.pfmap.app.tools.Tools
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -71,7 +72,7 @@ class Mcp(private val tools: Tools, private val version: String) {
                     val r = tools.call(name, args)
                     result(id, buildJsonObject {
                         put("content", buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", r.text) }) })
-                        if (r.data != null) put("structuredContent", if (r.data is JsonObject) r.data else buildJsonObject { put("result", r.data) })
+                        r.data?.let { d -> put("structuredContent", if (d is JsonObject) d else buildJsonObject { put("result", d) }) }
                         put("isError", r.isError)
                     })
                 }

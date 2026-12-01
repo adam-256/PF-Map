@@ -1,4 +1,4 @@
-package com.pfmap.agent
+package com.pfmap.app.tools
 
 import com.pfmap.app.data.Club
 import com.pfmap.app.trip.Camp
@@ -119,7 +119,7 @@ private val intentSchema = obj(
 
 // ---------------------------------------------------------------- tools
 
-class Tools(private val engine: Engine) {
+class Tools(private val engine: ToolHost) {
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull
     private fun JsonObject.dbl(k: String) = this[k]?.jsonPrimitive?.doubleOrNull
     private fun JsonObject.int(k: String) = this[k]?.jsonPrimitive?.intOrNull
@@ -149,7 +149,7 @@ class Tools(private val engine: Engine) {
             val hits = engine.geocode(q, a.point("near"))
             if (hits.isEmpty()) throw ToolError("Nothing found for '$q'.")
             ToolResult(hits.joinToString("\n") { "${it.name} — ${"%.5f".format(it.lat)}, ${"%.5f".format(it.lng)} (${it.type}; ${it.source})" },
-                TripJson.encodeToJsonElement(ListSerializer(Engine.Found.serializer()), hits))
+                TripJson.encodeToJsonElement(ListSerializer(Found.serializer()), hits))
         },
 
         Tool("find_places", "Find places worth a stop",
@@ -260,7 +260,7 @@ class Tools(private val engine: Engine) {
             val f = req(a, "from"); val t = req(a, "to")
             var source = "estimate"
             if (a.bool("verify") == true && engine.times.known(f, t) == null) {
-                runCatching { engine.router.route(listOf(f, t)).firstOrNull()?.let { engine.times.record(f, t, it.minutes, it.miles, it.poly, 0) } }
+                runCatching { engine.router?.route(listOf(f, t))?.firstOrNull()?.let { engine.times.record(f, t, it.minutes, it.miles, it.poly, 0) } }
                 engine.saveRoutes()
             }
             if (engine.times.known(f, t) != null) source = "router"
@@ -340,7 +340,7 @@ class Tools(private val engine: Engine) {
             val ids = (if (a.bool("replaceAll") == true) emptyList() else st.trips.filter { it != id }) + id
             val comps = ids.mapNotNull { engine.loadComposition(it) }
             val ics = Ics.calendar(name, comps.flatMap { it.days }, name)
-            val f = engine.saveCalendar(Engine.CalendarState(name, ids), ics)
+            val f = engine.saveCalendar(CalendarState(name, ids), ics)
             val feed = engine.feedUrl(name)
             val text = buildString {
                 append("Calendar \"$name\": ${comps.size} trip(s), ${comps.sumOf { it.days.size }} days, ${comps.sumOf { cc -> cc.days.sumOf { it.events.size } }} timed events.\n")

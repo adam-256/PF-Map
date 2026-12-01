@@ -1,14 +1,16 @@
 [versions]
 agp = "8.13.0"
-kotlin = "2.2.21"
+kotlin = "2.4.21"
 composeBom = "2025.12.01"
 activityCompose = "1.10.1"
 coreKtx = "1.16.0"
 lifecycle = "2.9.4"
-coroutines = "1.10.2"
+coroutines = "1.11.0"
 serialization = "1.9.0"
 maplibre = "11.13.5"
 junit = "4.13.2"
+litertlm = "0.20.0"
+work = "2.11.2"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -24,6 +26,9 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 maplibre = { module = "org.maplibre.gl:android-sdk", version.ref = "maplibre" }
 junit = { module = "junit:junit", version.ref = "junit" }
+litertlm = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlm" }
+work-runtime = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

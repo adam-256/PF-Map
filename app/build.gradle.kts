@@ -104,6 +104,10 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.maplibre)
+    // On-device language model runtime (Gemma 4 on the Pixel's GPU / Tensor NPU).
+    implementation(libs.litertlm)
+    // Scheduled companion check-ins and nightly memory consolidation.
+    implementation(libs.work.runtime)
     testImplementation(libs.junit)
 }
 

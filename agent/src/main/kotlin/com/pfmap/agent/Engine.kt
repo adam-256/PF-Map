@@ -47,16 +47,16 @@ class Engine(
     private val log: (String) -> Unit = { System.err.println(it) },
     /** Live OpenStreetMap for regions the published catalog doesn't cover; off with CW_LIVE_PLACES=0. */
     private val liveEnabled: Boolean = System.getenv("CW_LIVE_PLACES") != "0",
-) {
-    @Volatile var clubs: List<Club> = emptyList(); private set
+) : com.pfmap.app.tools.ToolHost {
+    @Volatile override var clubs: List<Club> = emptyList(); private set
     @Volatile var camps: List<Camp> = emptyList(); private set
     @Volatile var places: IndexedCatalog? = null; private set
-    @Volatile var dataNote: String = ""; private set
+    @Volatile override var dataNote: String = ""; private set
 
     private val store = TripStore(home)
-    val times = DriveTimes(RouteCache(store.loadRoutes()))
-    val router = OsrmRouter(userAgent = Http.userAgent)
-    val weather = OpenMeteo()
+    override val times = DriveTimes(RouteCache(store.loadRoutes()))
+    override val router = OsrmRouter(userAgent = Http.userAgent)
+    override val weather = OpenMeteo()
     private val live = LiveCatalog(OverpassSource(FileCache(File(home, "cache/overpass"))), WikidataEnricher(FileCache(File(home, "cache/wikidata"))))
 
     /** Base URL people reach this server at (set for `serve`); calendar feeds hang off it. */
@@ -67,28 +67,28 @@ class Engine(
         load()
     }
 
-    val catalog: PlaceCatalog get() = LayeredCatalog(places, if (liveEnabled) live else null)
+    override val catalog: PlaceCatalog get() = LayeredCatalog(places, if (liveEnabled) live else null)
 
-    fun tripData(): TripData = TripData(camps + myCamps(), clubs)
+    override fun tripData(): TripData = TripData(camps + myCamps(), clubs)
 
     private fun myCamps(): List<Camp> = store.loadMyCamps()
 
     /** Adds camp spots from a GPX, KML or CSV export; returns (added, total of yours). */
-    fun importCamps(fileName: String, text: String, replace: Boolean): Pair<Int, Int> {
+    override fun importCamps(fileName: String, text: String, replace: Boolean): Pair<Int, Int> {
         val got = com.pfmap.app.trip.CampImport.parse(fileName, text)
         val mine = if (replace) got else (store.loadMyCamps() + got).distinctBy { it.id }
         store.saveMyCamps(mine)
         return got.size to mine.size
     }
 
-    fun composer(verify: Boolean, withWeather: Boolean): Composer {
+    override fun composer(verify: Boolean, withWeather: Boolean): Composer {
         val data = tripData()
         val planner = Planner(data, times)
         val planWith: ((Trip) -> com.pfmap.app.trip.Plan)? = if (verify) { t -> TripRefiner(planner, times, router).planAndVerify(t) } else null
         return Composer(data, times, catalog, if (withWeather) { p, d -> weather.day(p, d) } else null, planWith)
     }
 
-    fun saveRoutes() = runCatching { store.saveRoutes(times.cache.snapshot()) }
+    override fun saveRoutes() = runCatching { store.saveRoutes(times.cache.snapshot()) }
 
     // ---------------------------------------------------------------- data files
 
@@ -126,7 +126,7 @@ class Engine(
      * Fetch the newest published lists. Sources, in order: CW_DATA_URL (a folder URL), the repository's
      * data releases, then the data folder of the default branch (or CW_DATA_BRANCH).
      */
-    fun refresh(): String {
+    override fun refresh(): String {
         val repo = System.getenv("CW_DATA_REPO") ?: "adam-256/pf-map"
         val branch = System.getenv("CW_DATA_BRANCH")
         val files = listOf("clubs.json" to "clubs-data", "camps.json" to "camps-data", "places.json.gz" to "places-data")
@@ -158,26 +158,24 @@ class Engine(
 
     // ---------------------------------------------------------------- places by name and geocoding
 
-    @Serializable
-    data class Found(val name: String, val lat: Double, val lng: Double, val type: String, val source: String)
 
     /** A town, address or landmark -> coordinates. Nominatim first, then the catalogs. */
-    fun geocode(query: String, near: LatLng?): List<Found> {
-        val out = ArrayList<Found>()
+    override fun geocode(query: String, near: LatLng?): List<com.pfmap.app.tools.Found> {
+        val out = ArrayList<com.pfmap.app.tools.Found>()
         runCatching {
             val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=us,ca&q=" + URLEncoder.encode(query, "UTF-8")
             for (e in TripJson.parseToJsonElement(Http.get(url, timeoutMs = 12_000)).jsonArray) {
                 val o = e.jsonObject
                 val lat = o["lat"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: continue
                 val lng = o["lon"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: continue
-                out += Found(o["display_name"]?.jsonPrimitive?.contentOrNull ?: query, lat, lng,
+                out += com.pfmap.app.tools.Found(o["display_name"]?.jsonPrimitive?.contentOrNull ?: query, lat, lng,
                     listOfNotNull(o["category"]?.jsonPrimitive?.contentOrNull, o["type"]?.jsonPrimitive?.contentOrNull).joinToString("/"), "OpenStreetMap Nominatim")
             }
         }
         if (out.isNotEmpty()) return out
         // Offline fallbacks: a named place in the catalog, then a town that has a club.
         runCatching { places?.named(query.substringBefore(','), near, if (near != null) 400.0 else 5000.0) }.getOrNull().orEmpty().take(5).forEach {
-            out += Found(it.name, it.lat, it.lng, it.kind, "places catalog")
+            out += com.pfmap.app.tools.Found(it.name, it.lat, it.lng, it.kind, "places catalog")
         }
         val parts = query.split(',').map { it.trim() }
         val city = parts.first().lowercase()
@@ -186,7 +184,7 @@ class Engine(
         if (towns.isNotEmpty()) {
             val lat = towns.map { it.lat }.average()
             val lng = towns.map { it.lng }.average()
-            out += Found("${towns.first().city}, ${towns.first().state}", lat, lng, "town (centre of its Planet Fitness clubs)", "club list")
+            out += com.pfmap.app.tools.Found("${towns.first().city}, ${towns.first().state}", lat, lng, "town (centre of its Planet Fitness clubs)", "club list")
         }
         return out
     }
@@ -196,26 +194,24 @@ class Engine(
     private val tripsDir = File(home, "trips")
     private val calDir = File(home, "calendars")
 
-    fun saveComposition(id: String, c: Composition) {
+    override fun saveComposition(id: String, c: Composition) {
         tripsDir.mkdirs()
         File(tripsDir, "$id.json").writeText(TripJson.encodeToString(Composition.serializer(), c))
     }
 
-    fun loadComposition(id: String): Composition? =
+    override fun loadComposition(id: String): Composition? =
         File(tripsDir, "$id.json").takeIf { it.isFile }?.let { runCatching { TripJson.decodeFromString(Composition.serializer(), it.readText()) }.getOrNull() }
 
-    @Serializable
-    data class CalendarState(val name: String, val trips: List<String> = emptyList())
 
     fun slug(name: String) = name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "calendar" }
 
-    fun calendarState(name: String): CalendarState =
-        File(calDir, "${slug(name)}.json").takeIf { it.isFile }?.let { runCatching { TripJson.decodeFromString(CalendarState.serializer(), it.readText()) }.getOrNull() }
-            ?: CalendarState(name)
+    override fun calendarState(name: String): com.pfmap.app.tools.CalendarState =
+        File(calDir, "${slug(name)}.json").takeIf { it.isFile }?.let { runCatching { TripJson.decodeFromString(com.pfmap.app.tools.CalendarState.serializer(), it.readText()) }.getOrNull() }
+            ?: com.pfmap.app.tools.CalendarState(name)
 
-    fun saveCalendar(state: CalendarState, ics: String): File {
+    override fun saveCalendar(state: com.pfmap.app.tools.CalendarState, ics: String): File {
         calDir.mkdirs()
-        File(calDir, "${slug(state.name)}.json").writeText(TripJson.encodeToString(CalendarState.serializer(), state))
+        File(calDir, "${slug(state.name)}.json").writeText(TripJson.encodeToString(com.pfmap.app.tools.CalendarState.serializer(), state))
         val f = File(calDir, "${slug(state.name)}.ics")
         f.writeText(ics)
         return f
@@ -230,7 +226,7 @@ class Engine(
             .joinToString("") { "%02x".format(it) }.also { f.writeText(it) }
     }
 
-    fun feedUrl(name: String): String? = publicUrl.trimEnd('/').ifBlank { null }?.let { "$it/cal/$feedToken/${slug(name)}.ics" }
+    override fun feedUrl(name: String): String? = publicUrl.trimEnd('/').ifBlank { null }?.let { "$it/cal/$feedToken/${slug(name)}.ics" }
 
     companion object {
         fun defaultHome(): File = System.getenv("CW_HOME")?.let { File(it) } ?: File(System.getProperty("user.home"), ".cloud-wandering")
