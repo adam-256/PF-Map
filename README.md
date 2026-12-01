@@ -4,9 +4,24 @@ A road-trip planner for people who live out of their car for a while: every nigh
 
 There are three ways in:
 
-- **The Android app**, with the club map, the trip planner and calendar export. **Download:** [`pf-map.apk`](https://github.com/adam-256/pf-map/releases/download/latest/pf-map.apk). Open it on your phone and allow installs from your browser when Android asks.
+- **The Android app**, with the club map, the trip planner, calendar export and an on-device **companion** (see [Companion](#companion)). **Download:** [`pf-map.apk`](https://github.com/adam-256/pf-map/releases/download/latest/pf-map.apk). Open it on your phone and allow installs from your browser when Android asks.
 - **Your AI agent** (Claude, Grok, OpenClaw or anything that speaks MCP or OpenAPI). Describe a trip in your own words, and the agent turns your taste into an intent and the intent into a timed, calendar-ready route. See [AI engine](#ai-engine).
 - **The command line**: `java -jar cloud-wandering-agent.jar call compose_trip @intent.json`.
+
+## Companion
+
+**Companion** on the map opens a travel companion that runs entirely on the phone. It uses Google's **Gemma 4 E4B** (or the lighter E2B on phones with less memory) through the LiteRT-LM runtime, on the GPU, downloaded once from Hugging Face. Conversations and memory never leave the phone, and it works without signal.
+
+It is modeled on [OpenClaw](https://docs.openclaw.ai)'s persistent agents, adapting its MIT-licensed workspace templates:
+
+- **Memory as plain files you can read and edit**: `SOUL.md` (its persona), `IDENTITY.md` (the name you give it on the first chat), `USER.md` (who you are, as directives such as "Prefer…" or "Never…"), `MEMORY.md` (durable facts) and a daily note for each day.
+- **Searching before asking.** `memory_search` is a keyword search over all of these files.
+- **No silent forgetting.** Before old turns are summarized it saves anything durable. Overnight, while charging, it consolidates the week's notes into long-term memory ("dreaming").
+- **Getting to know you in a way that changes plans.** Rate a place 1–5 and the taste weights the planner uses shift; places you disliked are avoided.
+- **Same tools as the external agents.** It plans through `find_places`, `explore`, `compose_trip`, `find_camps` and the rest.
+- **Check-ins.** It sends a morning brief (light, walks, shower, camp) and an evening check-in that asks how the walks went.
+
+*What it knows* shows everything: edit any file, move taste sliders, read the daily notes, or erase it all.
 
 ## AI engine
 
@@ -56,6 +71,14 @@ Everything can be changed, and each change re-plans the trip straight away:
   - *Keep days 1–N*, which freezes what you've done so far and re-plans only what's ahead.
 - **Undo/redo** for every edit. **Share** sends the itinerary as text with map links.
 - **Add to calendar** writes the trip into a calendar on the phone: a summary for each day plus timed club visits, drives and camps. A calendar named *Cloud Wandering* is listed first. If it's one you made on calendar.google.com, it syncs to Google by itself. The app can also create a phone-only calendar or share an `.ics` file. Adding again replaces the earlier copy.
+
+**Camp filters** (each a switch under *Edit trip → Rules*, all on by default):
+
+- **Car can reach the site.** The car drives to the site itself, rather than parking and walking. Sites more than about 60 m from a drivable road, or mapped as walk-in, are dropped.
+- **Sleeping in a vehicle allowed.** The managing agency must allow camping in a car or van.
+- **Free sites only.** For example, Pennsylvania state forest roadside sites cost $10–15 a night, so they are dropped.
+
+A filter only accepts sites the data vouches for, so a site whose rules aren't known is left out. The editor shows how many camps pass.
 
 If the rules can't all be met, the planner still produces the closest plan. A *Things to check* list then names each problem day and offers a one-tap fix, such as adding a day to that leg or allowing a longer drive to the morning club.
 
