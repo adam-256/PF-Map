@@ -46,6 +46,8 @@ object Subjects {
     private val QUARRY_NAME = rx("""\bquarr(y|ies)\b""")
     private val QUARRY_OK = rx("""\b(preserve|park|historic|old|abandoned|museum|trail|reserve|conservation|town forest)\b""")
     private val COVERED = rx("""\bcovered bridge\b""")
+    /** Town parks named for a street, a fire company or ball fields: not what a wanderer means by a park. */
+    private val NOT_NATURE = rx("""\b(fire ?(men|man)'?s?|fireman's|firemens|recreation(al)? (park|area|complex)|playground|ball ?fields?|ballpark|athletic|little league|sports? (complex|park)|community park|township park|borough park|memorial park|dog park|skate ?park|swimming pool|pool|golf|tot lot)\b|\b(ave|avenue|street|st|road|rd|drive|dr|blvd|lane)\.? park\b""")
 
     /**
      * How strongly a mapped place belongs to each subject (0..1), from its OpenStreetMap tags and name.
@@ -61,6 +63,8 @@ object Subjects {
         fun put(k: String, v: Double) { if (v > (out[k] ?: 0.0)) out[k] = v }
         val area = tags["leisure"] in setOf("nature_reserve", "park") || tags["boundary"] in setOf("protected_area", "national_park") ||
             tags["tourism"] == "attraction"
+        // A town park is only a place when its tags say nature, not when its name happens to say "glen" or "hemlock".
+        if (tags["leisure"] == "park" && nat.isBlank() && NOT_NATURE.containsMatchIn(name)) return emptyMap()
 
         when (nat) {
             "bare_rock", "rock", "stone", "arch", "blockfield", "boulder" -> put("rocks", 1.0)

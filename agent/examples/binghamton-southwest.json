@@ -1,7 +1,11 @@
 {
   "intent": {
     "title": "Cloud Wandering",
-    "start": { "name": "Binghamton, NY", "lat": 42.0987, "lng": -75.9180 },
+    "start": {
+      "name": "Binghamton, NY",
+      "lat": 42.0987,
+      "lng": -75.918
+    },
     "heading": "southwest",
     "startDate": "2026-12-05",
     "days": 5,
@@ -19,16 +23,37 @@
       },
       "gems": 0.6,
       "lowEffort": true,
-      "keywords": ["rocks", "ledges", "boulder", "hemlock", "glen"]
+      "keywords": [
+        "rocks",
+        "ledges",
+        "boulder",
+        "hemlock",
+        "glen"
+      ]
     },
-    "mustSee": ["Bilger's Rocks"],
-    "maxDriveMin": 150,
+    "mustSee": [
+      "Bilger's Rocks"
+    ],
+    "maxDriveMin": 180,
     "campRadiusMin": 40,
     "maxToGymMin": 45,
-    "work": { "label": "DoorDash", "weeklyHours": 35 },
-    "shower": { "timing": "after_outing" },
+    "work": {
+      "label": "DoorDash",
+      "weeklyHours": 35
+    },
+    "shower": {
+      "timing": "after_outing"
+    },
     "recBlocks": [
-      { "days": ["MON", "TUE"], "minPlaces": 6, "shower": "evening_last_day", "maxDetourMin": 40 }
+      {
+        "days": [
+          "MON",
+          "TUE"
+        ],
+        "minPlaces": 6,
+        "shower": "evening_last_day",
+        "maxDetourMin": 40
+      }
     ]
   },
   "weather": true

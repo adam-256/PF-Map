@@ -58,6 +58,9 @@ class SunAndPlacesTest {
         assertTrue(Subjects.classify(mapOf("name" to "Big Gravel Pit", "landuse" to "quarry")).isEmpty())
         assertTrue(Subjects.classify(mapOf("name" to "Secret Rocks", "natural" to "bare_rock", "access" to "private")).isEmpty())
         assertTrue(Subjects.classify(mapOf("name" to "Joe Smith Park", "leisure" to "park")).isEmpty())
+        assertTrue(Subjects.classify(mapOf("name" to "Glen Richey Fireman's Recreational Park", "leisure" to "park")).isEmpty())
+        assertTrue(Subjects.classify(mapOf("name" to "Hemlock Ave Park", "leisure" to "park")).isEmpty())
+        assertTrue(Subjects.classify(mapOf("name" to "Hemlock Glen", "leisure" to "nature_reserve")).isNotEmpty())
         val quarry = Subjects.classify(mapOf("name" to "Settlement Quarry Preserve", "leisure" to "nature_reserve"))
         assertEquals(1.0, quarry["quarry"]!!, 0.0)
     }
