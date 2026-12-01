@@ -39,7 +39,8 @@ object Subjects {
     private val GORGE_NAME = rx("""\b(gorge|glen|ravine|canyon|gulf|chasm|gulch|notch|flume|narrows)\b""")
     private val FALLS_NAME = rx("""\b(falls|cascades?|cataract|waterfalls?)\b""")
     private val MOSS_NAME = rx("""\b(old[ -]?growth|hemlocks?|natural area|wild area|cathedral|ferns?|moss|virgin|primeval|cove|hollow|ravine|glen|bog)\b""")
-    private val FIELD_NAME = rx("""\b(meadows?|fields?|prairie|barrens|savanna|bald|grasslands?|pastures?|heath)\b""")
+    // "Field" alone is usually a ballfield or an airfield; real meadows are tagged as grassland or meadow.
+    private val FIELD_NAME = rx("""\b(meadows?|prairie|barrens|savanna|bald|grasslands?|pastures?|heath)\b""")
     private val VISTA_NAME = rx("""\b(vista|overlook|lookout|scenic view|viewpoint|outlook)\b""")
     private val WET_NAME = rx("""\b(bog|marsh|fen|swamp|boardwalk|wetlands?)\b""")
     private val CAVE_NAME = rx("""\b(caves?|cavern|rock shelter|overhang|grotto)\b""")
@@ -47,7 +48,7 @@ object Subjects {
     private val QUARRY_OK = rx("""\b(preserve|park|historic|old|abandoned|museum|trail|reserve|conservation|town forest)\b""")
     private val COVERED = rx("""\bcovered bridge\b""")
     /** Town parks named for a street, a fire company or ball fields: not what a wanderer means by a park. */
-    private val NOT_NATURE = rx("""\b(fire ?(men|man)'?s?|fireman's|firemens|recreation(al)? (park|area|complex)|playground|ball ?fields?|ballpark|athletic|little league|sports? (complex|park)|community park|township park|borough park|memorial park|dog park|skate ?park|swimming pool|pool|golf|tot lot)\b|\b(ave|avenue|street|st|road|rd|drive|dr|blvd|lane)\.? park\b""")
+    private val NOT_NATURE = rx("""\b(fire ?(men|man)'?s?|fireman's|firemens|recreation(al)? (park|area|complex)|playground|ball ?fields?|ballpark|stadium|field|athletic|little league|sports? (complex|park)|community park|township park|borough park|memorial park|dog park|skate ?park|swimming pool|pool|golf|tot lot)\b|\b(ave|avenue|street|st|road|rd|drive|dr|blvd|lane)\.? park\b""")
 
     /**
      * How strongly a mapped place belongs to each subject (0..1), from its OpenStreetMap tags and name.

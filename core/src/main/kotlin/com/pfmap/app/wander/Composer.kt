@@ -236,28 +236,33 @@ class Composer(
         val anchorArea = anchors.mapNotNull { a -> areas.firstOrNull { ar -> ar.near.any { it.place.id == a.id } }?.idx }.distinct()
 
         // ---- options: moving every day, and each recreation block that fits the dates
-        val options = ArrayList<Option>()
-        var fallback: List<Option> = emptyList()
-        // Relax the drive limit step by step until every must-see fits (or nothing more can).
-        for (sl in listOf(1.0, 1.3, 1.7, 2.5)) {
-            slack = sl
-            val found = ArrayList<Option>()
-            solve(areas, intent, emptySet(), null, anchorArea, "Move on every day")?.let { found += it }
-            for (b in intent.recBlocks) for (days in blockOccurrences(b, intent)) {
-                val label = "Recreation ${days.joinToString("–") { Weekdays.short(dateOf(intent, it)).lowercase().replaceFirstChar { c -> c.uppercase() } }}"
-                solve(areas, intent, days.toSet(), b, anchorArea, label)?.let { found += it }
-            }
-            if (fallback.isEmpty() && found.isNotEmpty()) fallback = found
-            val complete = found.filter { it.missing.isEmpty() }
-            if (complete.isNotEmpty()) {
-                options += complete
-                if (sl > 1.0) problems += "Fitting everything in takes some days longer than ${Planner.fmtMin(intent.maxDriveMin)} of driving; a higher limit or another day would ease them."
-                break
-            }
+        // Each option (moving on, or a recreation block) gets the least relaxation of the drive limit that
+        // fits every must-see; options are then compared with relaxation counted against them.
+        data class Tried(val opt: Option, val slack: Double)
+        val tried = ArrayList<Tried>()
+        val labels = ArrayList<Triple<String, Set<Int>, RecBlock?>>()
+        labels += Triple("Move on every day", emptySet(), null)
+        for (b in intent.recBlocks) for (days in blockOccurrences(b, intent)) {
+            labels += Triple("Recreation ${days.joinToString("–") { Weekdays.short(dateOf(intent, it)).lowercase().replaceFirstChar { c -> c.uppercase() } }}", days.toSet(), b)
         }
-        if (options.isEmpty() && fallback.isNotEmpty()) {
-            options += fallback
-            fallback.maxByOrNull { it.value }?.missing?.forEach { problems += "Couldn't fit $it into ${intent.days} days within the drive limit; add a day or raise the limit." }
+        val incomplete = ArrayList<Option>()
+        for ((label, recSet, blk) in labels) {
+            var got: Tried? = null
+            for (sl in listOf(1.0, 1.3, 1.7, 2.5)) {
+                slack = sl
+                val o = solve(areas, intent, recSet, blk, anchorArea, label) ?: continue
+                if (o.missing.isEmpty()) { got = Tried(o.copy(value = o.value - 2.0 * (sl - 1.0)), sl); break }
+                if (sl == 2.5) incomplete += o
+            }
+            got?.let { tried += it }
+        }
+        val options = ArrayList<Option>(tried.map { it.opt })
+        tried.maxByOrNull { it.opt.value }?.let { t ->
+            if (t.slack > 1.0) problems += "Fitting everything in takes some days longer than ${Planner.fmtMin(intent.maxDriveMin)} of driving; a higher limit or another day would ease them."
+        }
+        if (options.isEmpty() && incomplete.isNotEmpty()) {
+            options += incomplete
+            incomplete.maxByOrNull { it.value }?.missing?.forEach { problems += "Couldn't fit $it into ${intent.days} days within the drive limit; add a day or raise the limit." }
         }
         slack = 1.0
         if (options.isEmpty()) {
@@ -616,7 +621,9 @@ class Composer(
                     if (b.idx == ai || b.isStart || b.isEnd) continue
                     if (b.t < a.t - 0.03 || !driveOk(a, b, intent)) continue
                     val m2 = mask or bit(b.idx)
-                    val nv = v - 0.002 * driveMin(a, b)
+                    // Long days cost more than their minutes: past ~60% of the limit, driving eats the walks and the work.
+                    val dd = dayDrive(a, b)
+                    val nv = v - 0.002 * driveMin(a, b) - 0.006 * max(0.0, dd - 0.6 * intent.maxDriveMin)
                     if (nv > best[nd][b.idx][m2]) {
                         best[nd][b.idx][m2] = nv
                         from[Triple(nd, b.idx, m2)] = Triple(d, ai, mask)
