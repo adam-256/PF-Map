@@ -311,7 +311,7 @@ class Composer(
             if (it.block == null) {
                 val blockAlt = options.filter { o -> o.block != null }.maxByOrNull { o -> o.value }
                 when {
-                    blockAlt != null -> "Moving on each day scored a little better than ${blockAlt.label.lowercase().replace("recreation", "taking")} off for recreation (${"%.2f".format(it.value)} vs ${"%.2f".format(blockAlt.value)}); ask for the block to see that version."
+                    blockAlt != null -> "Moving on each day scored a little better than ${blockAlt.label.replace("Recreation", "taking")} off for recreation (${"%.2f".format(it.value)} vs ${"%.2f".format(blockAlt.value)}); ask for the block to see that version."
                     intent.recBlocks.isNotEmpty() -> "Moving on each day: no area along the way was rich enough to give up whole days to."
                     else -> "Moving on each day."
                 }
@@ -573,7 +573,8 @@ class Composer(
 
         fun runValue(a: Area, d0: Int, len: Int): Double? {
             // A remote area (no club near its camps) is only for whole recreation days, not work days.
-            if (a.remote && !a.isStart && (d0 until d0 + len - 1).none { it in rec }) return null
+            // Must-sees are exempt: you asked to go there, so a far club is the price of it.
+            if (a.remote && !a.isStart && a.idx !in anchorAreas && (d0 until d0 + len - 1).none { it in rec }) return null
             val taken = HashSet<String>()
             var v = 0.0
             for (k in 0 until len) {
