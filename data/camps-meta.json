@@ -1,7 +1,7 @@
 {
-  "version": "0f05aba777b5d8f5",
-  "generated": "2026-12-15T06:10:02Z",
-  "source": "USFS dispersed camping areas: 302; BLM designated roads: 1386; USFS passenger-car roads (MVUM): 4799; PA state forest motorized sites (DCNR): 726; NY DEC roadside primitive sites: 2066; OpenStreetMap (ODbL): 2508; road-checked 11787, dropped 1185 not drive-in",
-  "count": 10076,
+  "version": "38081ea93ec5cbbb",
+  "generated": "2026-12-21T18:36:19Z",
+  "source": "USFS dispersed camping areas: 302; BLM designated roads: 1386; USFS passenger-car roads (MVUM): 4801; PA state forest motorized sites (DCNR): 726; NY DEC roadside primitive sites: 2068; OpenStreetMap (ODbL): 3555; road-checked 12838, dropped 1944 not drive-in",
+  "count": 10077,
   "pipeline": 6
 }
